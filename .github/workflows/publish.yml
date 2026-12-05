@@ -92,8 +92,15 @@ jobs:
           find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
 
       - name: Configure GPG pubkey path for publish
+        env:
+          CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
         run: |
-          if [ -f repo/curio-dev.pub.asc ]; then
+          # Write the pubkey from the secret directly, so the publish
+          # step does not depend on the test artifact carrying it.
+          if [ -n "$CURIO_GPG_PUBKEY" ]; then
+            printf '%s' "$CURIO_GPG_PUBKEY" > repo/curio-dev.pub.asc
+            echo "CURIO_GPG_PUBKEY_FILE=$PWD/repo/curio-dev.pub.asc" >> "$GITHUB_ENV"
+          elif [ -f repo/curio-dev.pub.asc ]; then
             echo "CURIO_GPG_PUBKEY_FILE=$PWD/repo/curio-dev.pub.asc" >> "$GITHUB_ENV"
           fi
 

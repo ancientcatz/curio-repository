@@ -64,26 +64,24 @@ jobs:
 
       - name: Stage built packages for repo generation
         run: |
-          # download-artifact may have nested the output under
-          # build/output/ or build/output/output/. Flatten everything
-          # into build/output/.
-          mkdir -p build/output
+          # download-artifact extracts the build-output-<arch> artifact
+          # directly into build/. The artifact contains:
+          #   output/<pkg>.pkg.tar.xz (+ .sig)
+          #   logs/...
+          #   keys/curio-dev.pub.asc
+          # Ensure build/output exists and copy the pubkey to keys/.
+          mkdir -p build/output keys
           if [ -d build/output/output ]; then
             mv build/output/output/* build/output/ 2>/dev/null || true
             rmdir build/output/output 2>/dev/null || true
           fi
-          if [ -d build/output/logs ]; then
-            mkdir -p build/logs
-            mv build/output/logs/* build/logs/ 2>/dev/null || true
-            rmdir build/output/logs 2>/dev/null || true
-          fi
-          if [ -d build/output/keys ]; then
-            mkdir -p keys
-            cp -a build/output/keys/. keys/ 2>/dev/null || true
-            rmdir build/output/keys 2>/dev/null || true
+          if [ -d build/keys ]; then
+            cp -a build/keys/. keys/ 2>/dev/null || true
           fi
           echo "--- staged packages for ${{ inputs.arch }} ---"
           ls -la build/output
+          echo "--- staged keys ---"
+          ls -la keys/ 2>/dev/null || true
 
           # Container uid 1000 needs to write here during repo generation.
           sudo chown -R 1000:1000 "$PWD"
