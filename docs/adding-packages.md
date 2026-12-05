@@ -51,12 +51,18 @@ gh workflow run test.yml -f run_id=<build-run-id>
 Publish is manual. After a build run succeeds:
 
 ```
-gh workflow run publish.yml -f run_id=<build-run-id>
+gh workflow run publish.yml --ref feat/curio-builder -f run_id=<build-run-id>
 ```
+
+The `--ref feat/curio-builder` is required during development because
+the repository default branch is `docs/sessions` (an orphan notes
+branch that does not contain the builder). Once `main` becomes the
+default branch and holds the implementation, `--ref` can be dropped.
 
 The publish workflow downloads the `repo-metadata` artifact from the
 build run, uploads it to R2 in the order packages-then-files-then-db,
-and verifies the public URL returns the database.
+and verifies the public URL returns the database with at least one
+package entry.
 
 ## Directory layout after adding a package
 

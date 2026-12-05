@@ -86,3 +86,16 @@ The `run_id` passed to `test.yml` or `publish.yml` does not have the
 expected artifact. Verify the run id with `gh run list --workflow=build.yml`
 and confirm the `build-output` (for test) or `repo-metadata` (for
 publish) artifact exists.
+
+## `publish.yml` cannot find `./builder/curio-builder`
+
+The publish workflow ran against the default branch (`docs/sessions`)
+rather than `feat/curio-builder`. The orphan notes branch does not
+contain the builder. Trigger with `--ref feat/curio-builder`:
+
+```
+gh workflow run publish.yml --ref feat/curio-builder -f run_id=<id>
+```
+
+This requirement goes away once `main` holds the implementation and
+is the default branch.
