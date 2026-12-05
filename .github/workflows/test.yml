@@ -1,16 +1,9 @@
 name: test
 
-# Integration test for built packages.
-#
-# Native arches (x86_64, aarch64): full test in a fresh container at
-# the matching platform. pacman sync, search, info, install, and
-# binary verification all run.
-#
-# Cross-compiled arches (arm, i686): structural test only. The package
-# archive is verified (bsdtar can read it, metadata is correct, repo
-# database generation works), but pacman install and binary execution
-# are skipped because the host cannot run target-arch binaries without
-# QEMU. The generated repo metadata is still uploaded for publishing.
+# Integration test for built packages. Only the two shipped arches
+# (x86_64 and aarch64) are tested. Both run natively on matching GHA
+# runners with full pacman sync, search, info, install, and binary
+# verification.
 
 on:
   workflow_call:
@@ -20,14 +13,9 @@ on:
         required: true
         type: string
       arch:
-        description: 'Termux arch to test.'
+        description: 'Termux arch to test (x86_64 or aarch64).'
         required: true
         type: string
-      cross:
-        description: 'Whether this is a cross-compiled arch (skip install test).'
-        required: false
-        type: boolean
-        default: false
   workflow_dispatch:
     inputs:
       run_id:
@@ -35,14 +23,9 @@ on:
         required: true
         type: string
       arch:
-        description: 'Termux arch to test.'
+        description: 'Termux arch to test (x86_64 or aarch64).'
         required: true
         type: string
-      cross:
-        description: 'Whether this is a cross-compiled arch (skip install test).'
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -71,8 +54,6 @@ jobs:
           case "${{ inputs.arch }}" in
             x86_64)  echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
             aarch64) echo "platform=linux/arm64" >> "$GITHUB_OUTPUT" ;;
-            arm)     echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
-            i686)    echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
             *) echo "unsupported arch: ${{ inputs.arch }}" >&2; exit 1 ;;
           esac
 
@@ -106,24 +87,18 @@ jobs:
           CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
         run: |
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
-            # The workspace was chowned to uid 1000:1000 in the
-            # staging step. Use sudo tee to write the file.
             printf '%s' "$CURIO_GPG_PUBKEY" | sudo tee "$PWD/curio-dev.pub.asc" > /dev/null
             sudo chmod 644 "$PWD/curio-dev.pub.asc"
             sudo chown 1000:1000 "$PWD/curio-dev.pub.asc"
           fi
 
-      - name: Integration test (native arch)
-        if: ${{ !inputs.cross }}
+      - name: Integration test in a clean container
         env:
           CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
         run: |
           set -euxo pipefail
           trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
 
-          # Copy the pubkey to /tmp inside the container via the
-          # workspace bind-mount. The test-in-container.sh reads from
-          # /tmp/curio-dev.pub.asc.
           docker run --rm \
             --platform "${{ steps.platform.outputs.platform }}" \
             -v "$PWD:/work" \
@@ -137,50 +112,6 @@ jobs:
                 chmod 644 /tmp/curio-dev.pub.asc
               fi
               exec bash scripts/dev/test-in-container.sh '"${{ inputs.arch }}"'
-            '
-
-          sudo chown -R "$(id -u):$(id -g)" "$PWD"
-          trap - EXIT
-
-      - name: Structural test (cross-compiled arch)
-        if: ${{ inputs.cross }}
-        env:
-          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
-        run: |
-          set -euxo pipefail
-          trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
-
-          # For cross-compiled arches, verify the package archive
-          # structure and generate repo metadata. Skip pacman install
-          # because the host cannot run target-arch binaries.
-          docker run --rm \
-            --platform linux/amd64 \
-            -v "$PWD:/work" \
-            -v /tmp:/tmp \
-            -w /work \
-            -e CURIO_GPG_KEY_ID \
-            "$BUILDER_IMAGE" \
-            bash -c '
-              set -euxo pipefail
-              PREFIX=/data/data/com.termux/files/usr
-              CONF="$PREFIX/etc/pacman.conf"
-
-              # Verify the package archive is valid.
-              PKG_FILE=$(ls build/output/*.pkg.tar.* 2>/dev/null | head -1)
-              if [ -z "$PKG_FILE" ]; then
-                echo "no package archive found" >&2
-                exit 1
-              fi
-              echo "--- verifying package archive ---"
-              bsdtar -tf "$PKG_FILE" | head -10
-              bsdtar -xf "$PKG_FILE" -C /tmp/pkg-check .PKGINFO 2>/dev/null && \
-                cat /tmp/pkg-check/.PKGINFO || true
-
-              # Generate repo metadata.
-              bash ./builder/curio-builder --arch '"${{ inputs.arch }}"' repo '"${{ inputs.arch }}"'
-
-              echo "--- generated repo tree ---"
-              find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
             '
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
