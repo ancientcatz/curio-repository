@@ -29,12 +29,13 @@ echo "--- generated repo tree ---"
 find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
 
 # 2. Register the repository in pacman.conf. Single quotes keep $arch
-#    literal so pacman expands it at sync time.
+#    literal so pacman expands it at sync time against the [options]
+#    Architecture value baked into the termux-docker-pacman image.
 if ! grep -q "^\[curio\]" "$CONF"; then
     {
         echo ""
         echo "[curio]"
-        echo "Server = file:///work/repo/$arch"
+        echo 'Server = file:///work/repo/$arch'
         echo "SigLevel = Optional"
     } >> "$CONF"
 fi
