@@ -142,19 +142,16 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: ubuntu-24.04
             cross: false
           - arch: aarch64
-            runner: ubuntu-24.04-arm
             cross: false
           - arch: arm
-            runner: ubuntu-24.04
             cross: true
           - arch: i686
-            runner: ubuntu-24.04
             cross: true
     uses: ./.github/workflows/test.yml
     with:
       run_id: ${{ github.run_id }}
       arch: ${{ matrix.arch }}
       cross: ${{ matrix.cross }}
+    secrets: inherit
