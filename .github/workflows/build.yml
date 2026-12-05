@@ -33,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 env:
   BUILDER_IMAGE: ghcr.io/cestrenium/curio-builder:latest
@@ -63,6 +64,13 @@ jobs:
             cross: true
     steps:
       - uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Write dev GPG key to disk
         env:
