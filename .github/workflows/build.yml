@@ -1,11 +1,15 @@
 name: build
 
-# Build packages inside termux/termux-docker-pacman for the two
-# natively-buildable Termux architectures: aarch64 (on an arm64 GHA
-# runner) and x86_64 (on an x86_64 GHA runner). arm and i686 are not
-# built; they require QEMU emulation that is too slow for large C
-# codebases like binutils. Cross-compilation support may be added
-# later through a dedicated toolchain image.
+# Build packages inside the curio-builder Docker image for all four
+# Termux architectures. x86_64 and aarch64 build natively on matching
+# GHA runners. arm and i686 cross-compile from an x86_64 host using
+# clang --target=<triple>, without QEMU emulation.
+#
+# Image: ghcr.io/cestrenium/curio-builder:latest
+#   - x86_64 native: ubuntu-24.04, linux/amd64
+#   - aarch64 native: ubuntu-24.04-arm, linux/arm64
+#   - arm cross: ubuntu-24.04, linux/amd64 (cross-compiles from x86_64)
+#   - i686 cross: ubuntu-24.04, linux/amd64 (cross-compiles from x86_64)
 
 on:
   push:
@@ -31,7 +35,7 @@ permissions:
   contents: read
 
 env:
-  TERMUX_IMAGE: termux/termux-docker-pacman:latest
+  BUILDER_IMAGE: ghcr.io/cestrenium/curio-builder:latest
 
 jobs:
   build:
@@ -44,9 +48,19 @@ jobs:
           - arch: x86_64
             runner: ubuntu-24.04
             platform: linux/amd64
+            cross: false
           - arch: aarch64
             runner: ubuntu-24.04-arm
             platform: linux/arm64
+            cross: false
+          - arch: arm
+            runner: ubuntu-24.04
+            platform: linux/amd64
+            cross: true
+          - arch: i686
+            runner: ubuntu-24.04
+            platform: linux/amd64
+            cross: true
     steps:
       - uses: actions/checkout@v7
 
@@ -55,9 +69,6 @@ jobs:
           CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
           CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
         run: |
-          # Write the ASCII-armored private key and the pubkey to
-          # files that will be bind-mounted into the container at
-          # /tmp/curio-dev.asc and /tmp/curio-dev.pub.asc.
           if [ -n "$CURIO_GPG_KEY" ]; then
             printf '%s' "$CURIO_GPG_KEY" > /tmp/curio-dev.asc
             chmod 600 /tmp/curio-dev.asc
@@ -67,7 +78,7 @@ jobs:
             chmod 644 /tmp/curio-dev.pub.asc
           fi
 
-      - name: Build inside termux/termux-docker-pacman
+      - name: Build in curio-builder image
         env:
           CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
         run: |
@@ -75,12 +86,9 @@ jobs:
 
           # The container Termux user is uid 1000:1000. Make the
           # workspace writable by that user so makepkg can write build
-          # artifacts to the bind mount. Ownership is restored before
-          # the artifact upload step so upload-artifact (running as
-          # the runner user) can read the results.
+          # artifacts to the bind mount.
           sudo chown -R 1000:1000 "$PWD"
 
-          # Determine build target.
           PKG_INPUT="${{ inputs.package || '' }}"
           if [ -n "$PKG_INPUT" ]; then
             BUILD_ARGS=("build" "$PKG_INPUT")
@@ -88,15 +96,13 @@ jobs:
             BUILD_ARGS=("build-all")
           fi
 
-          # Bind-mount /tmp so the GPG key files (written above) are
-          # visible inside the container as /tmp/curio-dev.asc etc.
           docker run --rm \
             --platform "${{ matrix.platform }}" \
             -v "$PWD:/work" \
             -v /tmp:/tmp \
             -w /work \
             -e CURIO_GPG_KEY_ID \
-            "$TERMUX_IMAGE" \
+            "$BUILDER_IMAGE" \
             bash scripts/dev/build-in-container.sh "${{ matrix.arch }}" "${BUILD_ARGS[@]}"
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
@@ -121,8 +127,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [aarch64, x86_64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            cross: false
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            cross: false
+          - arch: arm
+            runner: ubuntu-24.04
+            cross: true
+          - arch: i686
+            runner: ubuntu-24.04
+            cross: true
     uses: ./.github/workflows/test.yml
     with:
       run_id: ${{ github.run_id }}
       arch: ${{ matrix.arch }}
+      cross: ${{ matrix.cross }}

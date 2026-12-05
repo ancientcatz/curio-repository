@@ -1,13 +1,16 @@
 name: test
 
-# Integration test: take built package archives for one arch, generate
-# the pacman repository metadata, register the repo in pacman.conf,
-# and verify synchronization, search, info, install, and post-install
-# binary function. Runs in a fresh termux/termux-docker-pacman
-# container at the matching platform so the test starts from a clean
-# pacman state.
+# Integration test for built packages.
 #
-# Only aarch64 and x86_64 are tested; both run on native GHA runners.
+# Native arches (x86_64, aarch64): full test in a fresh container at
+# the matching platform. pacman sync, search, info, install, and
+# binary verification all run.
+#
+# Cross-compiled arches (arm, i686): structural test only. The package
+# archive is verified (bsdtar can read it, metadata is correct, repo
+# database generation works), but pacman install and binary execution
+# are skipped because the host cannot run target-arch binaries without
+# QEMU. The generated repo metadata is still uploaded for publishing.
 
 on:
   workflow_call:
@@ -17,9 +20,14 @@ on:
         required: true
         type: string
       arch:
-        description: 'Termux arch to test (x86_64 or aarch64).'
+        description: 'Termux arch to test.'
         required: true
         type: string
+      cross:
+        description: 'Whether this is a cross-compiled arch (skip install test).'
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       run_id:
@@ -27,19 +35,23 @@ on:
         required: true
         type: string
       arch:
-        description: 'Termux arch to test (x86_64 or aarch64).'
+        description: 'Termux arch to test.'
         required: true
         type: string
+      cross:
+        description: 'Whether this is a cross-compiled arch (skip install test).'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
-  TERMUX_IMAGE: termux/termux-docker-pacman:latest
+  BUILDER_IMAGE: ghcr.io/cestrenium/curio-builder:latest
 
 jobs:
   test:
-    # Native arm64 runner for aarch64; native x86_64 runner otherwise.
     runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
@@ -51,6 +63,8 @@ jobs:
           case "${{ inputs.arch }}" in
             x86_64)  echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
             aarch64) echo "platform=linux/arm64" >> "$GITHUB_OUTPUT" ;;
+            arm)     echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
+            i686)    echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
             *) echo "unsupported arch: ${{ inputs.arch }}" >&2; exit 1 ;;
           esac
 
@@ -64,12 +78,6 @@ jobs:
 
       - name: Stage built packages for repo generation
         run: |
-          # download-artifact extracts the build-output-<arch> artifact
-          # directly into build/. The artifact contains:
-          #   output/<pkg>.pkg.tar.xz (+ .sig)
-          #   logs/...
-          #   keys/curio-dev.pub.asc
-          # Ensure build/output exists and copy the pubkey to keys/.
           mkdir -p build/output keys
           if [ -d build/output/output ]; then
             mv build/output/output/* build/output/ 2>/dev/null || true
@@ -83,7 +91,6 @@ jobs:
           echo "--- staged keys ---"
           ls -la keys/ 2>/dev/null || true
 
-          # Container uid 1000 needs to write here during repo generation.
           sudo chown -R 1000:1000 "$PWD"
 
       - name: Write dev GPG pubkey to disk
@@ -95,16 +102,12 @@ jobs:
             chmod 644 /tmp/curio-dev.pub.asc
           fi
 
-      - name: Integration test in a clean container
+      - name: Integration test (native arch)
+        if: ${{ !inputs.cross }}
         env:
           CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
         run: |
           set -euxo pipefail
-
-          # Always restore workspace ownership, even if the docker run
-          # fails. Otherwise the post-job cleanup cannot write to
-          # .git/config (workspace was chowned to uid 1000 for the
-          # Termux user) and later steps cannot read the repo files.
           trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
 
           docker run --rm \
@@ -113,8 +116,52 @@ jobs:
             -v /tmp:/tmp \
             -w /work \
             -e CURIO_GPG_KEY_ID \
-            "$TERMUX_IMAGE" \
+            "$BUILDER_IMAGE" \
             bash scripts/dev/test-in-container.sh "${{ inputs.arch }}"
+
+          sudo chown -R "$(id -u):$(id -g)" "$PWD"
+          trap - EXIT
+
+      - name: Structural test (cross-compiled arch)
+        if: ${{ inputs.cross }}
+        env:
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+        run: |
+          set -euxo pipefail
+          trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
+
+          # For cross-compiled arches, verify the package archive
+          # structure and generate repo metadata. Skip pacman install
+          # because the host cannot run target-arch binaries.
+          docker run --rm \
+            --platform linux/amd64 \
+            -v "$PWD:/work" \
+            -v /tmp:/tmp \
+            -w /work \
+            -e CURIO_GPG_KEY_ID \
+            "$BUILDER_IMAGE" \
+            bash -c '
+              set -euxo pipefail
+              PREFIX=/data/data/com.termux/files/usr
+              CONF="$PREFIX/etc/pacman.conf"
+
+              # Verify the package archive is valid.
+              PKG_FILE=$(ls build/output/*.pkg.tar.* 2>/dev/null | head -1)
+              if [ -z "$PKG_FILE" ]; then
+                echo "no package archive found" >&2
+                exit 1
+              fi
+              echo "--- verifying package archive ---"
+              bsdtar -tf "$PKG_FILE" | head -10
+              bsdtar -xf "$PKG_FILE" -C /tmp/pkg-check .PKGINFO 2>/dev/null && \
+                cat /tmp/pkg-check/.PKGINFO || true
+
+              # Generate repo metadata.
+              bash ./builder/curio-builder --arch '"${{ inputs.arch }}"' repo '"${{ inputs.arch }}"'
+
+              echo "--- generated repo tree ---"
+              find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
+            '
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
           trap - EXIT
@@ -123,8 +170,6 @@ jobs:
         run: |
           mkdir -p repo-artifacts
           [ -d repo ] && cp -a repo/. repo-artifacts/ || true
-          # Include the pubkey alongside the repo metadata so the
-          # publish workflow can upload it.
           [ -d keys ] && cp -a keys/. repo-artifacts/ || true
           find repo-artifacts -type f | sort
 

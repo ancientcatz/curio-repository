@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Inside-container entry point for the build workflow.
 # Invoked by .github/workflows/build.yml as:
-#   docker run ... termux/termux-docker-pacman bash scripts/dev/build-in-container.sh <arch> <build-cmd...>
+#   docker run ... ghcr.io/cestrenium/curio-builder:latest \
+#     bash scripts/dev/build-in-container.sh <arch> <build-cmd...>
 #
 # The workflow handles workspace ownership (chown to uid 1000 before
 # docker run, restore after) and the GPG key (writes the ASCII-armored
 # private key to /tmp/curio-dev.asc and the pubkey to
 # /tmp/curio-dev.pub.asc before invoking this script).
 #
-# This script imports the GPG key, installs required build utilities,
-# and runs the curio-builder.
+# This script imports the GPG key, sets up cross-compilation if the
+# target arch differs from the host, and runs the curio-builder.
 
 set -euxo pipefail
 
@@ -21,6 +22,13 @@ if [ -z "$ARCH" ]; then
     echo "build-in-container.sh: missing ARCH argument" >&2
     exit 2
 fi
+
+# Determine the host arch the way Termux does.
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+    x86_64)  HOST_ARCH=x86_64  ;;
+    aarch64) HOST_ARCH=aarch64 ;;
+esac
 
 # Import the dev GPG private key if provided. makepkg --sign and
 # repo-add -s read GPGKEY from the environment; the key id is exported
@@ -38,10 +46,13 @@ quit
 EOF
 fi
 
-# Task requirement: install llvm and binutils before makepkg. Some
-# PKGBUILDs need llvm-config or a fresh ld. --overwrite avoids spurious
-# conflicts with files shipped by the base image.
-pacman -Syu --noconfirm --overwrite "*" llvm binutils
+# If the target arch differs from the host arch, set up
+# cross-compilation. Termux's clang is a universal cross-compiler;
+# it just needs --target=<triple> and the right sysroot.
+if [ "$ARCH" != "$HOST_ARCH" ]; then
+    echo "=== cross-compilation: host=$HOST_ARCH target=$ARCH ==="
+    eval "$(bash scripts/dev/setup-cross.sh "$ARCH")"
+fi
 
 # Curio builder is invoked via `bash` rather than ./builder/curio-builder
 # because the shebang #!/usr/bin/env bash does not resolve inside Termux

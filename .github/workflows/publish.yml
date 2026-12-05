@@ -14,10 +14,10 @@ on:
         required: true
         type: string
       archs:
-        description: 'Comma-separated arch subset to publish (default: aarch64,x86_64)'
+        description: 'Comma-separated arch subset to publish (default: all four)'
         required: false
         type: string
-        default: 'aarch64,x86_64'
+        default: 'aarch64,arm,x86_64,i686'
 
 permissions:
   contents: read
