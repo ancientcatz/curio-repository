@@ -1,17 +1,23 @@
 name: publish
 
 # Publish a previously-built and tested repository to Cloudflare R2.
-# Triggered manually with the run ID of a successful build workflow run.
-# Never runs automatically: pushing unreviewed packages to a public URL
-# is a manual decision.
+# Triggered manually with the run ID of a successful build workflow
+# run. Downloads the per-arch repo-metadata artifacts, assembles a
+# local repo tree under repo/, uploads to R2, and verifies the public
+# URL.
 
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: 'build workflow run ID to publish from'
+        description: 'build workflow run id to publish from'
         required: true
         type: string
+      archs:
+        description: 'Comma-separated arch subset to publish (default: all four)'
+        required: false
+        type: string
+        default: 'aarch64,arm,x86_64,i686'
 
 permissions:
   contents: read
@@ -20,6 +26,7 @@ env:
   CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
   CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
   CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+  CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
   AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
   AWS_DEFAULT_REGION: auto
@@ -30,32 +37,104 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Download repo metadata from the build run
+      - name: Parse arch list
+        id: archs
+        run: |
+          # Split comma-separated input into a space-separated list
+          # for shell iteration.
+          ARCHS="${{ inputs.archs }}"
+          ARCHS="${ARCHS//,/ }"
+          echo "archs=$ARCHS" >> "$GITHUB_OUTPUT"
+          echo "publishing arches: $ARCHS"
+
+      - name: Download per-arch repo metadata
         uses: actions/download-artifact@v8
         with:
-          name: repo-metadata
-          path: repo
+          pattern: repo-metadata-*
+          merge-multiple: false
+          path: repo-staging
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Show staged repo
+      - name: Assemble repo/ tree
         run: |
+          # download-artifact places each artifact in its own
+          # subdirectory named repo-metadata-<arch>. The contents
+          # include a per-arch repo subdirectory and (optionally) a
+          # keys/ directory. Assemble into a single repo/ tree:
+          #   repo/<arch>/
+          #     <pkg>.pkg.tar.xz (+.sig)
+          #     curio.db.tar.gz    (+.sig)
+          #     curio.files.tar.gz (+.sig)
+          #   repo/curio-dev.pub.asc
+          mkdir -p repo
+          for arch_dir in repo-staging/repo-metadata-*/; do
+            [ -d "$arch_dir" ] || continue
+            arch="$(basename "$arch_dir" | sed 's/^repo-metadata-//')"
+            if [ -d "$arch_dir/repo/$arch" ]; then
+              mkdir -p "repo/$arch"
+              cp -a "$arch_dir/repo/$arch/." "repo/$arch/"
+            fi
+            # Pubkey, if present (only from the first arch that
+            # carries it).
+            if [ -d "$arch_dir/keys" ] && [ ! -f "repo/curio-dev.pub.asc" ]; then
+              cp -a "$arch_dir/keys/." repo/
+            fi
+          done
+          echo "--- assembled repo tree ---"
           find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
+
+      - name: Configure GPG pubkey path for publish
+        run: |
+          if [ -f repo/curio-dev.pub.asc ]; then
+            echo "CURIO_GPG_PUBKEY_FILE=$PWD/repo/curio-dev.pub.asc" >> "$GITHUB_ENV"
+          fi
 
       - name: Verify aws CLI is available
         run: aws --version
 
       - name: Publish to R2
-        run: ./builder/curio-builder publish
+        run: |
+          # Publish only the configured arch subset by removing
+          # others from the local repo/ tree before upload.
+          ARCHS='${{ steps.archs.outputs.archs }}'
+          for d in repo/*/; do
+            [ -d "$d" ] || continue
+            arch="$(basename "$d")"
+            found=0
+            for keep in $ARCHS; do
+              [ "$arch" = "$keep" ] && found=1 && break
+            done
+            if [ "$found" = 0 ]; then
+              rm -rf "$d"
+            fi
+          done
+          ./builder/curio-builder publish
 
-      - name: Verify public URL
+      - name: Verify public URL per arch
         run: |
           set -euxo pipefail
-          PUBLIC_URL="${{ vars.R2_PUBLIC_URL }}/curio/x86_64/curio.db.tar.gz"
-          echo "Fetching $PUBLIC_URL"
-          curl -fsSL -o /tmp/curio.db.tar.gz "$PUBLIC_URL"
-          file /tmp/curio.db.tar.gz
-          # The db tarball must list at least one package entry.
-          ENTRY_COUNT=$(tar tzf /tmp/curio.db.tar.gz | grep -c '/desc$' || true)
-          echo "package entries in db: $ENTRY_COUNT"
-          test "$ENTRY_COUNT" -ge 1
+          PUBLIC_BASE="${{ vars.R2_PUBLIC_URL }}/curio"
+          for arch in ${{ steps.archs.outputs.archs }}; do
+            URL="$PUBLIC_BASE/$arch/curio.db.tar.gz"
+            echo "Fetching $URL"
+            curl -fsSL -o "/tmp/curio.db.tar.gz.$arch" "$URL"
+            file "/tmp/curio.db.tar.gz.$arch"
+            ENTRY_COUNT=$(tar tzf "/tmp/curio.db.tar.gz.$arch" | grep -c '/desc$' || true)
+            echo "$arch: package entries in db: $ENTRY_COUNT"
+            test "$ENTRY_COUNT" -ge 1
+            # Verify the db signature if signing is enabled.
+            if [ -n "${{ vars.CURIO_GPG_KEY_ID }}" ]; then
+              SIG_URL="$PUBLIC_BASE/$arch/curio.db.tar.gz.sig"
+              echo "Fetching $SIG_URL"
+              curl -fsSL -o "/tmp/curio.db.tar.gz.$arch.sig" "$SIG_URL"
+              test -s "/tmp/curio.db.tar.gz.$arch.sig"
+            fi
+          done
+          # Verify the pubkey is published too.
+          if [ -n "${{ vars.CURIO_GPG_KEY_ID }}" ]; then
+            PUBKEY_URL="$PUBLIC_BASE/curio-dev.pub.asc"
+            echo "Fetching $PUBKEY_URL"
+            curl -fsSL -o /tmp/curio-dev.pub.asc "$PUBKEY_URL"
+            head -1 /tmp/curio-dev.pub.asc
+          fi

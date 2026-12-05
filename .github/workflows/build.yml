@@ -1,9 +1,13 @@
 name: build
 
-# Build packages inside termux/termux-docker-pacman and upload the
-# package archives as a workflow artifact. Integration testing is
-# delegated to test.yml via workflow_call so the same test job runs
-# whether build was triggered automatically or manually.
+# Build packages inside termux/termux-docker-pacman for every Termux
+# target arch (aarch64, arm, x86_64, i686), upload the per-arch
+# package archives as workflow artifacts, and call test.yml to verify
+# each arch's repo works end-to-end with pacman.
+#
+# Non-native arches are emulated through QEMU via
+# docker/setup-qemu-action on an x86_64 GHA runner. x86_64 runs
+# natively.
 
 on:
   push:
@@ -31,10 +35,53 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, arm, x86_64, i686]
     steps:
       - uses: actions/checkout@v7
 
+      - name: Map Termux arch to Docker platform
+        id: platform
+        run: |
+          case "${{ matrix.arch }}" in
+            x86_64)  echo "platform=linux/amd64"  >> "$GITHUB_OUTPUT" ;;
+            aarch64) echo "platform=linux/arm64"  >> "$GITHUB_OUTPUT" ;;
+            arm)     echo "platform=linux/arm/v7" >> "$GITHUB_OUTPUT" ;;
+            i686)    echo "platform=linux/386"    >> "$GITHUB_OUTPUT" ;;
+            *) echo "unknown arch: ${{ matrix.arch }}" >&2; exit 1 ;;
+          esac
+
+      # QEMU is needed for any non-native arch. setup-qemu-action
+      # registers the binfmt_misc handlers so docker run --platform
+      # works for arm64, arm/v7, and 386 on the x86_64 host.
+      - name: Set up QEMU emulation
+        if: matrix.arch != 'x86_64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64,arm,386
+
+      - name: Write dev GPG key to disk
+        env:
+          CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
+          CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
+        run: |
+          # Write the ASCII-armored private key and the pubkey to
+          # files that will be bind-mounted into the container at
+          # /tmp/curio-dev.asc and /tmp/curio-dev.pub.asc.
+          if [ -n "$CURIO_GPG_KEY" ]; then
+            printf '%s' "$CURIO_GPG_KEY" > /tmp/curio-dev.asc
+            chmod 600 /tmp/curio-dev.asc
+          fi
+          if [ -n "$CURIO_GPG_PUBKEY" ]; then
+            printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio-dev.pub.asc
+            chmod 644 /tmp/curio-dev.pub.asc
+          fi
+
       - name: Build inside termux/termux-docker-pacman
+        env:
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
         run: |
           set -euxo pipefail
 
@@ -45,7 +92,7 @@ jobs:
           # the runner user) can read the results.
           sudo chown -R 1000:1000 "$PWD"
 
-          # Determine build target from the workflow_dispatch input.
+          # Determine build target.
           PKG_INPUT="${{ inputs.package || '' }}"
           if [ -n "$PKG_INPUT" ]; then
             BUILD_ARGS=("build" "$PKG_INPUT")
@@ -53,30 +100,41 @@ jobs:
             BUILD_ARGS=("build-all")
           fi
 
+          # Bind-mount /tmp so the GPG key files (written above) are
+          # visible inside the container as /tmp/curio-dev.asc etc.
           docker run --rm \
+            --platform "${{ steps.platform.outputs.platform }}" \
             -v "$PWD:/work" \
+            -v /tmp:/tmp \
             -w /work \
+            -e CURIO_GPG_KEY_ID \
             "$TERMUX_IMAGE" \
-            bash scripts/dev/build-in-container.sh "${BUILD_ARGS[@]}"
+            bash scripts/dev/build-in-container.sh "${{ matrix.arch }}" "${BUILD_ARGS[@]}"
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
 
       - name: Collect build artifacts
         run: |
-          mkdir -p artifacts/output artifacts/logs
+          mkdir -p artifacts/output artifacts/logs artifacts/keys
           [ -d build/output ] && cp -a build/output/. artifacts/output/ || true
           [ -d build/logs   ] && cp -a build/logs/.   artifacts/logs/   || true
+          [ -d keys         ] && cp -a keys/.         artifacts/keys/   || true
           find artifacts -type f | sort
 
       - uses: actions/upload-artifact@v7
         with:
-          name: build-output
+          name: build-output-${{ matrix.arch }}
           path: artifacts/
           retention-days: 14
           if-no-files-found: error
 
   test:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, arm, x86_64, i686]
     uses: ./.github/workflows/test.yml
     with:
       run_id: ${{ github.run_id }}
+      arch: ${{ matrix.arch }}

@@ -19,7 +19,7 @@
 
 pkgname=arm-none-eabi-binutils
 pkgver=2.47
-pkgrel=0
+pkgrel=1
 pkgdesc="GNU Binutils for the arm-none-eabi bare-metal target (cross-assembler, cross-linker, cross-binutils)"
 arch=('x86_64' 'aarch64' 'arm' 'i686')
 url="https://www.gnu.org/software/binutils/"
@@ -120,12 +120,7 @@ build() {
         --enable-plugins \
         --with-pic
 
-    # Cap at -j4. Phones run out of RAM otherwise.
-    local nproc
-    nproc=$(command -v nproc >/dev/null 2>&1 && nproc || echo 2)
-    [ "$nproc" -gt 4 ] && nproc=4
-
-    make -j"$nproc"
+    make -j"$(nproc)"
 }
 
 # check() is off by default. binutils' suite is big and slow; the

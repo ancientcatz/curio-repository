@@ -55,6 +55,10 @@ publish_put() {
 }
 
 # Publish one architecture's repo directory.
+# Upload order: package archives -> package .sig files ->
+# .files.tar.gz -> .files.tar.gz.sig -> .db.tar.gz -> .db.tar.gz.sig
+# The database is uploaded last so the public repo never references
+# packages that have not yet been uploaded.
 publish_arch() {
     local arch="$1" src f key
     src="$CURIO_REPODEST/$arch"
@@ -63,7 +67,7 @@ publish_arch() {
     local pkg_cache="public, max-age=86400"
     local meta_cache="no-cache, no-store, max-age=0, must-revalidate"
 
-    # 1. Package archives.
+    # 1. Package archives and their .sig files.
     shopt -s nullglob
     local pkgs=()
     for f in "$src"/*"$CURIO_PKGEXT"; do
@@ -73,22 +77,58 @@ publish_arch() {
     for f in "${pkgs[@]}"; do
         key="$(publish_key_for "$arch" "$f")"
         publish_put "$f" "$key" "$pkg_cache" || return 1
+        # Matching .sig, if any.
+        if [ -f "$f.sig" ]; then
+            publish_put "$f.sig" "$key.sig" "$pkg_cache" || return 1
+        fi
     done
 
-    # 2. .files.tar.gz
+    # 2. .files.tar.gz and its .sig
     local files_tar="$src/$CURIO_REPO_NAME.files.tar.gz"
     if [ -f "$files_tar" ]; then
         publish_put "$files_tar" \
             "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files.tar.gz" \
             "$meta_cache" || return 1
+        if [ -f "$files_tar.sig" ]; then
+            publish_put "$files_tar.sig" \
+                "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files.tar.gz.sig" \
+                "$meta_cache" || return 1
+        fi
     fi
 
-    # 3. .db.tar.gz (must be last).
+    # 3. .db.tar.gz and its .sig (must be last).
     local db_tar="$src/$CURIO_REPO_NAME.db.tar.gz"
     if [ -f "$db_tar" ]; then
         publish_put "$db_tar" \
             "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.tar.gz" \
             "$meta_cache" || return 1
+        if [ -f "$db_tar.sig" ]; then
+            publish_put "$db_tar.sig" \
+                "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.tar.gz.sig" \
+                "$meta_cache" || return 1
+        fi
+    fi
+}
+
+# Publish the repo's public GPG key under curio/curio-dev.pub.asc so
+# clients can fetch and import it with pacman-key.
+publish_pubkey() {
+    local pubkey_file="${CURIO_GPG_PUBKEY_FILE:-}"
+    if [ -z "$pubkey_file" ] || [ ! -f "$pubkey_file" ]; then
+        return 0
+    fi
+    local key="$CURIO_REPO_NAME/curio-dev.pub.asc"
+    msg2 "uploading $key"
+    if ! aws s3api put-object \
+            --endpoint-url "$CURIO_R2_ENDPOINT" \
+            --bucket "$CURIO_R2_BUCKET" \
+            --key "$key" \
+            --body "$pubkey_file" \
+            --cache-control "public, max-age=86400" \
+            --content-type "application/pgp-keys" \
+            >/dev/null; then
+        error "upload failed: $key"
+        return 1
     fi
 }
 
@@ -110,6 +150,10 @@ publish_verify_arch() {
     local arch="$1"
     publish_verify_object "$arch" "$CURIO_REPO_NAME.db.tar.gz" || return 1
     publish_verify_object "$arch" "$CURIO_REPO_NAME.files.tar.gz" || return 1
+    # Verify the db signature too, if signing is enabled.
+    if [ -n "${CURIO_GPG_KEY_ID:-}" ]; then
+        publish_verify_object "$arch" "$CURIO_REPO_NAME.db.tar.gz.sig" || return 1
+    fi
 }
 
 # Publish all configured arches that have a repo directory.
@@ -119,6 +163,11 @@ publish_all() {
 
     if ! command -v aws >/dev/null 2>&1; then
         die "aws CLI not found; install with: pacman -S aws-cli"
+    fi
+
+    # Publish the repo public key once, if provided.
+    if [ -n "${CURIO_GPG_PUBKEY_FILE:-}" ] && [ -f "$CURIO_GPG_PUBKEY_FILE" ]; then
+        publish_pubkey || rc=1
     fi
 
     for arch in $CURIO_ARCHES; do

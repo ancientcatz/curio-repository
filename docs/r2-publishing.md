@@ -27,20 +27,29 @@ that treat metadata as no-cache and package archives as long-lived.
 
 ## Client configuration
 
+Import the repo public key:
+
+```bash
+curl -O https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/curio/curio-dev.pub.asc
+pacman-key --add curio-dev.pub.asc
+pacman-key --lsign-key 16644DAA03DD07BC
+```
+
 Add to `pacman.conf`:
 
 ```ini
 [curio]
 Server = https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/$repo/$arch
-SigLevel = Optional
+SigLevel = Required DatabaseOptional
 ```
 
 `$repo` is substituted with the section name (`curio`). `$arch` is
 substituted with the `Architecture` value from `[options]`.
 
-`SigLevel = Optional` because the development repository is not GPG
-signed. Production will switch to `Required DatabaseOptional` with a
-published repo key.
+`SigLevel = Required DatabaseOptional` requires signed packages but
+tolerates a missing `.sig` on the database. The database IS signed;
+the option is a safety net so a transiently missing `.sig` does not
+lock clients out of the repo.
 
 ## GitHub Actions configuration
 
@@ -52,6 +61,7 @@ Variables (non-sensitive):
 | `R2_BUCKET`         | `curio-alpha`                                                     |
 | `R2_ENDPOINT`       | `https://42fe0ac41cb91cb6808a69d65dd89761.r2.cloudflarestorage.com` |
 | `R2_PUBLIC_URL`     | `https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev`             |
+| `CURIO_GPG_KEY_ID`  | `16644DAA03DD07BC` (Curio Dev key id, 2048-bit RSA)               |
 
 Secrets:
 
@@ -60,12 +70,14 @@ Secrets:
 | `R2_ACCESS_KEY_ID`   | S3 access key for the bucket. |
 | `R2_SECRET_ACCESS_KEY` | S3 secret for the bucket.   |
 | `R2_API_TOKEN`       | Cloudflare API token. Not used by the publish workflow; kept for future bucket-lifecycle operations. |
+| `CURIO_GPG_KEY`      | ASCII-armored private key used by makepkg `--sign` and `repo-add -s`. |
+| `CURIO_GPG_PUBKEY`   | ASCII-armored public key, uploaded to R2 as `curio/curio-dev.pub.asc` for client download. |
 
-The publish workflow reads `vars.R2_*` into `CURIO_R2_*` env vars and
-`secrets.R2_ACCESS_KEY_ID` / `secrets.R2_SECRET_ACCESS_KEY` into the
-standard `AWS_*` env vars. The broader API token is intentionally not
-passed to the publish job: S3 credentials are sufficient for object
-upload.
+The publish workflow reads `vars.R2_*` and `vars.CURIO_GPG_KEY_ID`
+into `CURIO_*` env vars, and `secrets.R2_ACCESS_KEY_ID` /
+`secrets.R2_SECRET_ACCESS_KEY` into the standard `AWS_*` env vars.
+The broader API token is intentionally not passed to the publish job:
+S3 credentials are sufficient for object upload.
 
 ## Upload order
 

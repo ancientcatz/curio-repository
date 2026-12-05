@@ -1,10 +1,11 @@
 name: test
 
-# Integration test: take built package archives, generate the pacman
-# repository metadata, register the repo in pacman.conf, and verify
-# synchronization, search, info, install, and post-install binary
-# function. Runs in a fresh termux/termux-docker-pacman container so
-# the test starts from a clean pacman state.
+# Integration test: take built package archives for one arch, generate
+# the pacman repository metadata, register the repo in pacman.conf,
+# and verify synchronization, search, info, install, and post-install
+# binary function. Runs in a fresh termux/termux-docker-pacman
+# container at the matching platform so the test starts from a clean
+# pacman state.
 
 on:
   workflow_call:
@@ -13,10 +14,18 @@ on:
         description: 'Build workflow run id to fetch artifacts from.'
         required: true
         type: string
+      arch:
+        description: 'Termux arch to test (x86_64, aarch64, arm, i686).'
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       run_id:
         description: 'Build workflow run id to fetch artifacts from.'
+        required: true
+        type: string
+      arch:
+        description: 'Termux arch to test (x86_64, aarch64, arm, i686).'
         required: true
         type: string
 
@@ -32,10 +41,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Download build artifacts
+      - name: Map Termux arch to Docker platform
+        id: platform
+        run: |
+          case "${{ inputs.arch }}" in
+            x86_64)  echo "platform=linux/amd64"  >> "$GITHUB_OUTPUT" ;;
+            aarch64) echo "platform=linux/arm64"  >> "$GITHUB_OUTPUT" ;;
+            arm)     echo "platform=linux/arm/v7" >> "$GITHUB_OUTPUT" ;;
+            i686)    echo "platform=linux/386"    >> "$GITHUB_OUTPUT" ;;
+            *) echo "unknown arch: ${{ inputs.arch }}" >&2; exit 1 ;;
+          esac
+
+      - name: Set up QEMU emulation
+        if: inputs.arch != 'x86_64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64,arm,386
+
+      - name: Download build artifacts for ${{ inputs.arch }}
         uses: actions/download-artifact@v8
         with:
-          name: build-output
+          name: build-output-${{ inputs.arch }}
           path: build
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -55,13 +81,29 @@ jobs:
             mv build/output/logs/* build/logs/ 2>/dev/null || true
             rmdir build/output/logs 2>/dev/null || true
           fi
-          echo "--- staged packages ---"
+          if [ -d build/output/keys ]; then
+            mkdir -p keys
+            cp -a build/output/keys/. keys/ 2>/dev/null || true
+            rmdir build/output/keys 2>/dev/null || true
+          fi
+          echo "--- staged packages for ${{ inputs.arch }} ---"
           ls -la build/output
 
           # Container uid 1000 needs to write here during repo generation.
           sudo chown -R 1000:1000 "$PWD"
 
+      - name: Write dev GPG pubkey to disk
+        env:
+          CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
+        run: |
+          if [ -n "$CURIO_GPG_PUBKEY" ]; then
+            printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio-dev.pub.asc
+            chmod 644 /tmp/curio-dev.pub.asc
+          fi
+
       - name: Integration test in a clean container
+        env:
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
         run: |
           set -euxo pipefail
 
@@ -72,10 +114,13 @@ jobs:
           trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
 
           docker run --rm \
+            --platform "${{ steps.platform.outputs.platform }}" \
             -v "$PWD:/work" \
+            -v /tmp:/tmp \
             -w /work \
+            -e CURIO_GPG_KEY_ID \
             "$TERMUX_IMAGE" \
-            bash scripts/dev/test-in-container.sh x86_64
+            bash scripts/dev/test-in-container.sh "${{ inputs.arch }}"
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
           trap - EXIT
@@ -84,11 +129,14 @@ jobs:
         run: |
           mkdir -p repo-artifacts
           [ -d repo ] && cp -a repo/. repo-artifacts/ || true
+          # Include the pubkey alongside the repo metadata so the
+          # publish workflow can upload it.
+          [ -d keys ] && cp -a keys/. repo-artifacts/ || true
           find repo-artifacts -type f | sort
 
       - uses: actions/upload-artifact@v7
         with:
-          name: repo-metadata
+          name: repo-metadata-${{ inputs.arch }}
           path: repo-artifacts/
           retention-days: 14
           if-no-files-found: error

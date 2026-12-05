@@ -5,9 +5,13 @@
 #
 # Expects built package archives to be present under build/output/
 # (placed there by the preceding workflow steps from the build-output
-# artifact). Generates repository metadata, registers the local repo in
+# artifact). Generates repository metadata, registers the repo in
 # pacman.conf, then exercises pacman -Sy, -Ss, -Si, -S, and verifies
 # the installed binaries work.
+#
+# If CURIO_GPG_KEY_ID is set, the workflow has placed the ASCII-armored
+# public key at /tmp/curio-dev.pub.asc. This script imports it into
+# the pacman keyring and sets SigLevel accordingly.
 
 set -euxo pipefail
 
@@ -16,14 +20,24 @@ PREFIX=/data/data/com.termux/files/usr
 CONF="$PREFIX/etc/pacman.conf"
 
 # repo-add uses bsdtar to read package archives. Install bsdtar and
-# xz-utils (which provides liblzma). libarchive in Termux links
-# liblzma, so .pkg.tar.xz archives work natively once liblzma is on
-# the system. We use .pkg.tar.xz as PKGEXT because libarchive in
-# Termux is not linked against libzstd, making .pkg.tar.zst unreliable.
+# xz-utils (which provides liblzma). libarchive in Termux is not
+# linked against libzstd at build time, so .tar.zst is unreliable;
+# we build with .pkg.tar.xz instead, which libarchive handles
+# internally via liblzma.
 pacman -Syu --noconfirm --overwrite "*" bsdtar xz-utils
 
+# Import the repo public key into the pacman keyring if signing is
+# enabled. The workflow writes /tmp/curio-dev.pub.asc from the
+# CURIO_GPG_PUBKEY secret before invoking this script.
+SIGLEVEL="Optional"
+if [ -n "${CURIO_GPG_KEY_ID:-}" ] && [ -f /tmp/curio-dev.pub.asc ]; then
+    pacman-key --add /tmp/curio-dev.pub.asc
+    pacman-key --lsign-key "$CURIO_GPG_KEY_ID"
+    SIGLEVEL="Required DatabaseOptional"
+fi
+
 # 1. Generate repository metadata for the target arch.
-bash ./builder/curio-builder repo "$ARCH"
+bash ./builder/curio-builder --arch "$ARCH" repo "$ARCH"
 
 echo "--- generated repo tree ---"
 find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
@@ -36,7 +50,7 @@ if ! grep -q "^\[curio\]" "$CONF"; then
         echo ""
         echo "[curio]"
         echo 'Server = file:///work/repo/$arch'
-        echo "SigLevel = Optional"
+        echo "SigLevel = $SIGLEVEL"
     } >> "$CONF"
 fi
 

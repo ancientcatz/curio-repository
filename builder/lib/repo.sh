@@ -16,13 +16,15 @@ CURIO_REPO_SH=1
 . "${CURIO_LIB_DIR:-$(dirname "${BASH_SOURCE[0]}")}/build.sh"
 
 # Stage built packages for $arch into $CURIO_REPODEST/$arch/.
-# Hardlink if on the same filesystem, copy otherwise.
+# Hardlink if on the same filesystem, copy otherwise. Also stages any
+# .sig files produced by makepkg --sign so repo-add can embed them.
 repo_stage() {
     local arch="$1" dest f count=0
     dest="$CURIO_REPODEST/$arch"
     curio_mkdir "$dest"
 
     shopt -s nullglob
+    # Stage package archives first.
     for f in "$CURIO_PKGDEST"/*-"$arch"$CURIO_PKGEXT; do
         local base
         base="$(basename "$f")"
@@ -36,6 +38,17 @@ repo_stage() {
             cp -f "$f" "$dest/$base"
         fi
         count=$((count + 1))
+    done
+    # Stage any matching .sig files.
+    for f in "$CURIO_PKGDEST"/*-"$arch"$CURIO_PKGEXT.sig; do
+        local base
+        base="$(basename "$f")"
+        rm -f "$dest/$base"
+        if ln "$f" "$dest/$base" 2>/dev/null; then
+            :
+        else
+            cp -f "$f" "$dest/$base"
+        fi
     done
     shopt -u nullglob
     msg2 "staged $count package(s) for $arch"
@@ -56,8 +69,11 @@ repo_generate() {
     db="$dest/$CURIO_REPO_NAME.db.tar.gz"
 
     # Remove any prior db so repo-add starts clean. This avoids stale
-    # entries for packages that are no longer present.
-    rm -f "$db" "$dest/$CURIO_REPO_NAME.files.tar.gz"
+    # entries for packages that are no longer present. Also removes any
+    # prior .sig so the signed database is regenerated against the new
+    # contents.
+    rm -f "$db" "$db.sig" "$dest/$CURIO_REPO_NAME.files.tar.gz" \
+          "$dest/$CURIO_REPO_NAME.files.tar.gz.sig"
     rm -f "$dest/$CURIO_REPO_NAME.db" "$dest/$CURIO_REPO_NAME.files"
 
     # Collect package files in deterministic order.
@@ -75,7 +91,15 @@ repo_generate() {
     fi
 
     msg "repo-add: $arch (${#pkgs[@]} package(s))"
-    if ! repo-add "$db" "${pkgs[@]}"; then
+    # -s signs the generated database with $GPGKEY (detached .sig).
+    # --key passes the key id explicitly. No-op if CURIO_GPG_KEY_ID is
+    # unset (development without signing).
+    local repo_add_args=("$db" "${pkgs[@]}")
+    if [ -n "${CURIO_GPG_KEY_ID:-}" ]; then
+        repo_add_args=(-s --key "$CURIO_GPG_KEY_ID" "$db" "${pkgs[@]}")
+        export GPGKEY="$CURIO_GPG_KEY_ID"
+    fi
+    if ! repo-add "${repo_add_args[@]}"; then
         die "repo-add failed for $arch"
     fi
 

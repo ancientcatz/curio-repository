@@ -7,10 +7,12 @@ normal pacman configuration.
 
 ## Status
 
-Development. The repository currently builds one package
-(`arm-none-eabi-binutils`) for `x86_64` as an end-to-end integration
-test. Multi-architecture builds, GPG signing, and additional packages
-are tracked on the `docs/sessions` branch under TODO.md.
+Development. The repository builds one package
+(`arm-none-eabi-binutils`) for all four Termux architectures
+(`aarch64`, `arm`, `x86_64`, `i686`) via a GitHub Actions matrix.
+Non-native arches are emulated through QEMU on an x86_64 runner.
+Packages and the repository database are GPG-signed with a dev key
+whose public half is published to R2 at `curio/curio-dev.pub.asc`.
 
 ## Repository URL
 
@@ -18,7 +20,19 @@ Development bucket (temporary, will be purged):
 
     https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/curio/<arch>/
 
+Public key (for client import):
+
+    https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/curio/curio-dev.pub.asc
+
 ## Client configuration
+
+Import the repo public key into the pacman keyring:
+
+```bash
+curl -O https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/curio/curio-dev.pub.asc
+pacman-key --add curio-dev.pub.asc
+pacman-key --lsign-key 16644DAA03DD07BC
+```
 
 Add this to `$PREFIX/etc/pacman.conf` (Termux) or `/etc/pacman.conf`
 (host Arch):
@@ -26,11 +40,12 @@ Add this to `$PREFIX/etc/pacman.conf` (Termux) or `/etc/pacman.conf`
 ```ini
 [curio]
 Server = https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/$repo/$arch
-SigLevel = Optional
+SigLevel = Required DatabaseOptional
 ```
 
-`SigLevel = Optional` because the development repository is not GPG
-signed. Production will require a published repo key.
+`SigLevel = Required DatabaseOptional` requires signed packages but
+allows an unsigned database (the database is also signed; the
+optional setting lets pacman fall back if the `.sig` is missing).
 
 Then:
 

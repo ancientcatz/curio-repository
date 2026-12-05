@@ -67,7 +67,12 @@ build_one() {
     # --skippgpcheck: do not require validpgpkeys (dev env).
     # -f: overwrite existing package files.
     # --holdver: never bump pkgver (we set it in PKGBUILD).
+    # --sign: produce a detached .sig next to each package archive.
+    #         Requires GPGKEY to point at an imported key.
     local makepkg_args=(--syncdeps --noconfirm --skippgpcheck -f --holdver)
+    if [ -n "${CURIO_GPG_KEY_ID:-}" ]; then
+        makepkg_args+=(--sign --key "$CURIO_GPG_KEY_ID")
+    fi
     # Allow caller to inject --check to run test() / check().
     local extra=("$@")
 
@@ -75,8 +80,11 @@ build_one() {
     (
         set -a
         if [ -f "$archconf" ]; then . "$archconf"; fi
-        unset CARCH PKGDEST LOGDEST BUILDDIR PACKAGER PKGEXT
+        unset CARCH PKGDEST LOGDEST BUILDDIR PACKAGER PKGEXT GPGKEY
         export "${env_prefix[@]}"
+        if [ -n "${CURIO_GPG_KEY_ID:-}" ]; then
+            export GPGKEY="$CURIO_GPG_KEY_ID"
+        fi
         cd "$pkgdir"
         exec makepkg "${makepkg_args[@]}" "${extra[@]}"
     )
