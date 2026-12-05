@@ -4,8 +4,8 @@
 # needed to build PKGBUILDs natively for the Termux pacman repository.
 # The base image already ships pacman, pacman-key, makepkg, repo-add,
 # gnupg, and core utilities. This layer adds the compilers, build
-# tools, and compression utilities that PKGBUILDs commonly declare as
-# makedepends.
+# tools, compression utilities, and the NDK sysroot needed for both
+# native builds and cross-compilation to other Termux arches.
 #
 # Build (native, multi-arch manifest):
 #   docker buildx build \
@@ -27,16 +27,18 @@ FROM termux/termux-docker-pacman:latest
 USER 1000:1000
 
 # Sync the package database and install the host-tool set in one
-# transaction to minimize layers. --needed skips packages already
-# installed by the bootstrap. --noconfirm avoids interactive prompts.
+# transaction. --needed skips packages already installed by the
+# bootstrap. --noconfirm avoids interactive prompts.
 #
 # Package selection:
-#   clang         C/C++/ObjC compiler (Termux has no gcc)
+#   clang         C/C++/ObjC compiler (Termux has no gcc; clang is a
+#                 universal cross-compiler via --target=<triple>)
 #   make          GNU Make, runs Makefiles
 #   cmake         CMake build-system generator
 #   ninja         fast build backend for CMake
 #   pkg-config    reports compile/link flags for libraries
-#   binutils      ar, ranlib, strip, objdump, nm
+#   binutils      ar, ranlib, strip, objdump, nm; also produces the
+#                 binutils-cross subpackage for host-side cross tools
 #   autoconf      generates configure scripts
 #   automake      generates Makefile.in from Makefile.am
 #   libtool       shared-library abstraction layer
@@ -47,9 +49,11 @@ USER 1000:1000
 #   bsdtar        libarchive tar; makepkg and repo-add use it
 #   zstd          Zstandard compression for .tar.zst
 #   ccache        compiler cache for faster rebuilds
+#   ndk-sysroot   Android NDK headers and runtime stubs for the host
+#                 arch; needed by clang for compilation and as the
+#                 base for cross-compilation to other arches
 #
-# xz-utils and gnupg are already in the bootstrap image and are not
-# reinstalled.
+# xz-utils and gnupg are already in the bootstrap image.
 RUN pacman -Sy --noconfirm --needed \
       clang \
       make \
@@ -67,7 +71,13 @@ RUN pacman -Sy --noconfirm --needed \
       bsdtar \
       zstd \
       ccache \
- && rm -rf /data/data/com.termux/files/usr/var/cache/pacman/pkg/*
+      ndk-sysroot \
+ && pacman -Scc --noconfirm
+
+# Clean the package cache with pacman -Scc. This removes all cached
+# packages and sync database copies, minimizing the image layer size.
+# The sync database is re-fetched on demand by the first pacman -Sy
+# call in a container.
 
 # The base image sets USER 1000:1000 (the Termux system user), PATH,
 # HOME, TMPDIR, ANDROID_DATA, ANDROID_ROOT. No override needed.
