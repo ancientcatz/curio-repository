@@ -1,0 +1,130 @@
+name: test
+
+# Integration test: take built package archives, generate the pacman
+# repository metadata, register the repo in pacman.conf, and verify
+# synchronization, search, info, install, and post-install binary
+# function. Runs in a fresh termux/termux-docker-pacman container so
+# the test starts from a clean pacman state.
+
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        description: 'Build workflow run id to fetch artifacts from.'
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build workflow run id to fetch artifacts from.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TERMUX_IMAGE: termux/termux-docker-pacman:latest
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: build-output
+          path: build
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Stage built packages for repo generation
+        run: |
+          # download-artifact may have nested the output under
+          # build/output/ or build/output/output/. Flatten everything
+          # into build/output/.
+          mkdir -p build/output
+          if [ -d build/output/output ]; then
+            mv build/output/output/* build/output/ 2>/dev/null || true
+            rmdir build/output/output 2>/dev/null || true
+          fi
+          if [ -d build/output/logs ]; then
+            mkdir -p build/logs
+            mv build/output/logs/* build/logs/ 2>/dev/null || true
+            rmdir build/output/logs 2>/dev/null || true
+          fi
+          echo "--- staged packages ---"
+          ls -la build/output
+
+          # Container uid 1000 needs to write here during repo generation.
+          sudo chown -R 1000:1000 "$PWD"
+
+      - name: Integration test in a clean container
+        run: |
+          set -euxo pipefail
+
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            "$TERMUX_IMAGE" \
+            bash -lc '
+              set -euxo pipefail
+
+              PREFIX=/data/data/com.termux/files/usr
+              CONF="$PREFIX/etc/pacman.conf"
+
+              # 1. Generate repository metadata for x86_64 only
+              #    (the host arch of this runner).
+              ./builder/curio-builder repo x86_64
+
+              echo "--- generated repo tree ---"
+              find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
+
+              # 2. Register the repository in pacman.conf. Single quotes
+              #    keep $arch literal so pacman expands it at sync time.
+              if ! grep -q "^\[curio\]" "$CONF"; then
+                {
+                  echo ""
+                  echo "[curio]"
+                  echo "Server = file:///work/repo/$arch"
+                  echo "SigLevel = Optional"
+                } >> "$CONF"
+              fi
+
+              # 3. Synchronize.
+              pacman -Sy
+
+              # 4. Search.
+              pacman -Ss arm-none-eabi-binutils
+
+              # 5. Info from repo.
+              pacman -Si arm-none-eabi-binutils
+
+              # 6. Install.
+              pacman -S --noconfirm --overwrite "*" arm-none-eabi-binutils
+
+              # 7. Verify the binaries are present and run.
+              arm-none-eabi-as --version | head -1
+              arm-none-eabi-ld --version | head -1
+              arm-none-eabi-objcopy --version | head -1
+
+              # 8. Confirm pacman -Q sees it.
+              pacman -Q arm-none-eabi-binutils
+            '
+
+          sudo chown -R "$(id -u):$(id -g)" "$PWD"
+
+      - name: Collect repo metadata artifact
+        run: |
+          mkdir -p repo-artifacts
+          [ -d repo ] && cp -a repo/. repo-artifacts/ || true
+          find repo-artifacts -type f | sort
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: repo-metadata
+          path: repo-artifacts/
+          retention-days: 14
+          if-no-files-found: error

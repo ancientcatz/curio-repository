@@ -1,0 +1,61 @@
+name: publish
+
+# Publish a previously-built and tested repository to Cloudflare R2.
+# Triggered manually with the run ID of a successful build workflow run.
+# Never runs automatically: pushing unreviewed packages to a public URL
+# is a manual decision.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'build workflow run ID to publish from'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
+  CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+  CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download repo metadata from the build run
+        uses: actions/download-artifact@v8
+        with:
+          name: repo-metadata
+          path: repo
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Show staged repo
+        run: |
+          find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
+
+      - name: Verify aws CLI is available
+        run: aws --version
+
+      - name: Publish to R2
+        run: ./builder/curio-builder publish
+
+      - name: Verify public URL
+        run: |
+          set -euxo pipefail
+          PUBLIC_URL="${{ vars.R2_PUBLIC_URL }}/curio/x86_64/curio.db.tar.gz"
+          echo "Fetching $PUBLIC_URL"
+          curl -fsSL -o /tmp/curio.db.tar.gz "$PUBLIC_URL"
+          file /tmp/curio.db.tar.gz
+          # The db tarball must list at least one package entry.
+          ENTRY_COUNT=$(tar tzf /tmp/curio.db.tar.gz | grep -c '/desc$' || true)
+          echo "package entries in db: $ENTRY_COUNT"
+          test "$ENTRY_COUNT" -ge 1

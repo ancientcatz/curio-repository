@@ -1,0 +1,85 @@
+name: build
+
+# Build packages inside termux/termux-docker-pacman and upload the
+# package archives as a workflow artifact. Integration testing is
+# delegated to test.yml via workflow_call so the same test job runs
+# whether build was triggered automatically or manually.
+
+on:
+  push:
+    branches: [feat/curio-builder]
+    paths:
+      - 'packages/**/PKGBUILD'
+      - 'builder/**'
+      - 'config/**'
+      - '.github/workflows/build.yml'
+      - '.github/workflows/test.yml'
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 'Package to build (empty: build-all)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TERMUX_IMAGE: termux/termux-docker-pacman:latest
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build inside termux/termux-docker-pacman
+        run: |
+          set -euxo pipefail
+
+          # The container's Termux user is uid 1000:1000. Make the
+          # workspace writable by that user so makepkg can write build
+          # artifacts to the bind mount. Ownership is restored before
+          # the artifact upload step so upload-artifact (running as
+          # the runner user) can read the results.
+          sudo chown -R 1000:1000 "$PWD"
+
+          PKG_INPUT="${{ inputs.package || '' }}"
+          BUILD_CMD="build-all"
+          if [ -n "$PKG_INPUT" ]; then
+            BUILD_CMD="build $PKG_INPUT"
+          fi
+
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            "$TERMUX_IMAGE" \
+            bash -lc '
+              set -euxo pipefail
+              # Task requirement: install llvm and binutils before
+              # makepkg. Some PKGBUILDs need llvm-config or a fresh ld.
+              pacman -Syu --noconfirm --overwrite "*" llvm binutils
+              ./builder/curio-builder '"$BUILD_CMD"'
+            '
+
+          sudo chown -R "$(id -u):$(id -g)" "$PWD"
+
+      - name: Collect build artifacts
+        run: |
+          mkdir -p artifacts/output artifacts/logs
+          [ -d build/output ] && cp -a build/output/. artifacts/output/ || true
+          [ -d build/logs   ] && cp -a build/logs/.   artifacts/logs/   || true
+          find artifacts -type f | sort
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-output
+          path: artifacts/
+          retention-days: 14
+          if-no-files-found: error
+
+  test:
+    needs: build
+    uses: ./.github/workflows/test.yml
+    with:
+      run_id: ${{ github.event.run_id }}
