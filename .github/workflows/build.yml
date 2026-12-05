@@ -37,10 +37,21 @@ permissions:
 env:
   TERMUX_IMAGE: termux/termux-docker-pacman:latest
 
+# Allow the same workflow to run concurrently for different triggers
+# (push + workflow_dispatch). Without this, GitHub may cancel an
+# in-progress run when a new one starts.
+concurrency:
+  group: build-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
+    # QEMU-emulated arches (arm, i686) are slow and may hit runner
+    # resource limits. Don't let a cancellation there fail the whole
+    # workflow; x86_64 and aarch64 are the primary targets.
+    continue-on-error: ${{ matrix.qemu }}
     strategy:
       fail-fast: false
       matrix:

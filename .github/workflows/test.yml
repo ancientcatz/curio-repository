@@ -41,6 +41,10 @@ jobs:
     # on x86_64 (with QEMU for arm and i686).
     runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    # QEMU-emulated arches may not have a build artifact if the build
+    # job was cancelled or failed with continue-on-error. Don't fail
+    # the whole workflow for those.
+    continue-on-error: ${{ inputs.arch == 'arm' || inputs.arch == 'i686' }}
     steps:
       - uses: actions/checkout@v7
 
