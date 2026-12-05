@@ -77,7 +77,7 @@ jobs:
 
               # 1. Generate repository metadata for x86_64 only
               #    (the host arch of this runner).
-              ./builder/curio-builder repo x86_64
+              bash ./builder/curio-builder repo x86_64
 
               echo "--- generated repo tree ---"
               find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort

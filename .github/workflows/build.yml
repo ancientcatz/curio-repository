@@ -59,7 +59,10 @@ jobs:
               # Task requirement: install llvm and binutils before
               # makepkg. Some PKGBUILDs need llvm-config or a fresh ld.
               pacman -Syu --noconfirm --overwrite "*" llvm binutils
-              ./builder/curio-builder '"$BUILD_CMD"'
+              # Invoke via `bash` explicitly: the shebang
+              # #!/usr/bin/env bash does not resolve inside Termux
+              # (no /usr/bin/env in the container's $PREFIX-only world).
+              bash ./builder/curio-builder '"$BUILD_CMD"'
             '
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
