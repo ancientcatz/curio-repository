@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# curio-builder: PKGBUILD-based package builder for the Termux pacman
+# repository "curio".
+#
+# Delegates package construction to makepkg and repository database
+# generation to repo-add. The builder handles discovery, environment
+# setup, dependency installation, artifact collection, and publishing.
+#
+# See docs/builder-cli.md for the full reference.
+
+set -euo pipefail
+
+CURIO_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")"/lib && pwd)"
+export CURIO_LIB_DIR
+
+# shellcheck source=lib/common.sh
+. "$CURIO_LIB_DIR/common.sh"
+# shellcheck source=lib/discover.sh
+. "$CURIO_LIB_DIR/discover.sh"
+# shellcheck source=lib/pkgbuild.sh
+. "$CURIO_LIB_DIR/pkgbuild.sh"
+# shellcheck source=lib/build.sh
+. "$CURIO_LIB_DIR/build.sh"
+# shellcheck source=lib/repo.sh
+. "$CURIO_LIB_DIR/repo.sh"
+# shellcheck source=lib/publish.sh
+. "$CURIO_LIB_DIR/publish.sh"
+
+curio_load_config
+
+usage() {
+    cat <<EOF
+curio-builder $({ git -C "$CURIO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown; })
+
+Usage: curio-builder [--arch ARCH] [--repo-name NAME] <command> [args]
+
+Commands:
+  list                       List discovered packages.
+  check [PKG]                Validate PKGBUILD(s).
+  build PKG [-- makepkg-args]  Build one package for the current arch.
+  build-all                  Build every package whose arch array matches.
+  clean [PKG]                Remove build artifacts (one package or all).
+  repo [ARCH]                Stage packages and generate repo databases.
+                             With ARCH, restrict to that architecture.
+  publish [ARCH]             Sync staged repo to R2 and verify the URL.
+  help                       Show this help.
+
+Global options (before the command):
+  --arch ARCH       Target architecture (default: host).
+  --repo-name NAME  Override CURIO_REPO_NAME.
+  --packages-dir P  Override packages/ discovery path.
+  --pkgdest P       Override PKGDEST.
+  --repodest P      Override REPODEST.
+  --verbose         Verbose (no-op placeholder).
+
+Environment variables CURIO_* override config/curio.conf.
+
+Source: https://github.com/cestrenium/curio
+EOF
+}
+
+# Parse leading global options; leave the subcommand and its args in $@.
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --arch)         export CURIO_HOST_ARCH_OVERRIDE="$2"; shift 2 ;;
+        --repo-name)    export CURIO_REPO_NAME="$2";           shift 2 ;;
+        --packages-dir) export CURIO_PACKAGES_DIR_OVERRIDE="$2"; shift 2 ;;
+        --pkgdest)      export CURIO_PKGDEST="$2";             shift 2 ;;
+        --repodest)     export CURIO_REPODEST="$2";            shift 2 ;;
+        --verbose|-v)   shift ;;
+        --help|-h)      usage; exit 0 ;;
+        --)             shift; break ;;
+        -*)             echo "unknown option: $1" >&2; exit 2 ;;
+        *)              break ;;
+    esac
+done
+
+if [ $# -eq 0 ]; then
+    usage
+    exit 1
+fi
+
+cmd="$1"; shift
+
+# Allow --packages-dir override to redirect discovery.
+if [ -n "${CURIO_PACKAGES_DIR_OVERRIDE:-}" ]; then
+    discover_list() {
+        local pkgdir="$CURIO_PACKAGES_DIR_OVERRIDE" d
+        [ -d "$pkgdir" ] || return 0
+        for d in "$pkgdir"/*/; do
+            [ -d "$d" ] || continue
+            [ -f "$d/PKGBUILD" ] || continue
+            basename "$d"
+        done | sort
+    }
+    discover_dir() {
+        local name="$1"
+        local dir="$CURIO_PACKAGES_DIR_OVERRIDE/$name"
+        [ -d "$dir" ] || die "package not found: $name"
+        [ -f "$dir/PKGBUILD" ] || die "package has no PKGBUILD: $name"
+        printf '%s' "$dir"
+    }
+fi
+
+curio_target_arch() {
+    if [ -n "${CURIO_HOST_ARCH_OVERRIDE:-}" ]; then
+        printf '%s' "$CURIO_HOST_ARCH_OVERRIDE"
+    else
+        curio_host_arch
+    fi
+}
+
+case "$cmd" in
+    list)
+        local_list() {
+            local n count=0
+            for n in $(discover_list); do
+                printf '%s\n' "$n"
+                count=$((count + 1))
+            done
+            if [ "$count" -eq 0 ]; then
+                msg "no packages found under $CURIO_ROOT/packages"
+                exit 0
+            fi
+        }
+        local_list
+        ;;
+
+    check)
+        rc=0
+        if [ $# -gt 0 ]; then
+            for name in "$@"; do
+                msg "checking $name"
+                if ! pkgbuild_validate "$(discover_dir "$name")"; then
+                    rc=1
+                fi
+            done
+        else
+            for name in $(discover_list); do
+                msg "checking $name"
+                if ! pkgbuild_validate "$(discover_dir "$name")"; then
+                    rc=1
+                fi
+            done
+        fi
+        if [ "$rc" -eq 0 ]; then
+            msg "all PKGBUILDs valid"
+        else
+            exit "$rc"
+        fi
+        ;;
+
+    build)
+        [ $# -ge 1 ] || { usage; exit 2; }
+        name="$1"; shift
+        extra=()
+        if [ "${1:-}" = "--" ]; then
+            shift
+            extra=("$@")
+        fi
+        arch="$(curio_target_arch)"
+        curio_arch_enabled "$arch" || die "arch $arch not enabled in config"
+        if ! pkgbuild_supports_arch "$name" "$arch"; then
+            die "$name does not build for $arch (arch array does not include it)"
+        fi
+        build_install_deps "$(discover_dir "$name")" "$arch"
+        build_one "$(discover_dir "$name")" "$arch" "${extra[@]}"
+        ;;
+
+    build-all)
+        arch="$(curio_target_arch)"
+        build_all "$arch"
+        ;;
+
+    clean)
+        name="${1:-}"
+        build_clean "$name"
+        ;;
+
+    repo)
+        arch="${1:-}"
+        if [ -n "$arch" ]; then
+            curio_arch_enabled "$arch" || die "arch $arch not enabled in config"
+            repo_stage "$arch"
+            repo_generate "$arch"
+        else
+            repo_all
+        fi
+        ;;
+
+    publish)
+        arch="${1:-}"
+        if [ -n "$arch" ]; then
+            curio_arch_enabled "$arch" || die "arch $arch not enabled in config"
+            publish_arch "$arch"
+            publish_verify_arch "$arch"
+        else
+            publish_all
+        fi
+        ;;
+
+    help|--help|-h)
+        usage
+        ;;
+
+    *)
+        error "unknown command: $cmd"
+        usage
+        exit 2
+        ;;
+esac
