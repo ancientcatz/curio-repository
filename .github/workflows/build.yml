@@ -79,4 +79,4 @@ jobs:
     needs: build
     uses: ./.github/workflows/test.yml
     with:
-      run_id: ${{ github.event.run_id }}
+      run_id: ${{ github.run_id }}
