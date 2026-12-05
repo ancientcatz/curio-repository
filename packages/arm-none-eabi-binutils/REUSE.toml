@@ -1,0 +1,16 @@
+version = 1
+
+[[annotations]]
+path = [
+  "PKGBUILD",
+  ".SRCINFO",
+  ".nvchecker.toml",
+  "REUSE.toml",
+]
+SPDX-FileCopyrightText = "2026 Líng Yì <ancientcatz@proton.me>"
+SPDX-License-Identifier = "0BSD"
+
+[[annotations]]
+path = "LICENSES/GPL-3.0-or-later.txt"
+SPDX-FileCopyrightText = "2007 Free Software Foundation, Inc."
+SPDX-License-Identifier = "GPL-3.0-or-later"
