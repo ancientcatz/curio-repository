@@ -80,10 +80,15 @@ jobs:
           if [ -n "$CURIO_GPG_KEY" ]; then
             printf '%s' "$CURIO_GPG_KEY" > /tmp/curio-dev.asc
             chmod 600 /tmp/curio-dev.asc
+            # The container Termux user is uid 1000:1000. The key
+            # file must be readable by that user since /tmp is
+            # bind-mounted into the container.
+            sudo chown 1000:1000 /tmp/curio-dev.asc
           fi
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
             printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio-dev.pub.asc
             chmod 644 /tmp/curio-dev.pub.asc
+            sudo chown 1000:1000 /tmp/curio-dev.pub.asc
           fi
 
       - name: Build in curio-builder image

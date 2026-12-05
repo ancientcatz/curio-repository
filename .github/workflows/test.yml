@@ -108,6 +108,7 @@ jobs:
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
             printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio-dev.pub.asc
             chmod 644 /tmp/curio-dev.pub.asc
+            sudo chown 1000:1000 /tmp/curio-dev.pub.asc
           fi
 
       - name: Integration test (native arch)
