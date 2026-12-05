@@ -92,10 +92,12 @@ repo_generate() {
 
     msg "repo-add: $arch (${#pkgs[@]} package(s))"
     # -s signs the generated database with $GPGKEY (detached .sig).
-    # --key passes the key id explicitly. No-op if CURIO_GPG_KEY_ID is
-    # unset (development without signing).
+    # --key passes the key id explicitly. Only sign if the private key
+    # is actually in the gpg keyring; otherwise skip signing (the
+    # publish step will sign later where the private key is available).
     local repo_add_args=("$db" "${pkgs[@]}")
-    if [ -n "${CURIO_GPG_KEY_ID:-}" ]; then
+    if [ -n "${CURIO_GPG_KEY_ID:-}" ] && \
+       gpg --list-secret-keys "$CURIO_GPG_KEY_ID" >/dev/null 2>&1; then
         repo_add_args=(-s --key "$CURIO_GPG_KEY_ID" "$db" "${pkgs[@]}")
         export GPGKEY="$CURIO_GPG_KEY_ID"
     fi
