@@ -37,7 +37,10 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    # Use the native arm64 runner for aarch64; everything else runs
+    # on x86_64 (with QEMU for arm and i686).
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 

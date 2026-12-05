@@ -5,9 +5,14 @@ name: build
 # package archives as workflow artifacts, and call test.yml to verify
 # each arch's repo works end-to-end with pacman.
 #
-# Non-native arches are emulated through QEMU via
-# docker/setup-qemu-action on an x86_64 GHA runner. x86_64 runs
-# natively.
+# Runner selection:
+#   x86_64  ubuntu-24.04      native
+#   aarch64 ubuntu-24.04-arm  native arm64 runner
+#   arm     ubuntu-24.04      QEMU linux/arm/v7
+#   i686    ubuntu-24.04      QEMU linux/386
+#
+# QEMU-emulated builds of large C codebases (binutils) are slow; the
+# build job timeout is raised to 240 minutes to accommodate them.
 
 on:
   push:
@@ -34,33 +39,38 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        arch: [aarch64, arm, x86_64, i686]
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+            qemu: false
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            qemu: false
+          - arch: arm
+            runner: ubuntu-24.04
+            platform: linux/arm/v7
+            qemu: true
+          - arch: i686
+            runner: ubuntu-24.04
+            platform: linux/386
+            qemu: true
     steps:
       - uses: actions/checkout@v7
 
-      - name: Map Termux arch to Docker platform
-        id: platform
-        run: |
-          case "${{ matrix.arch }}" in
-            x86_64)  echo "platform=linux/amd64"  >> "$GITHUB_OUTPUT" ;;
-            aarch64) echo "platform=linux/arm64"  >> "$GITHUB_OUTPUT" ;;
-            arm)     echo "platform=linux/arm/v7" >> "$GITHUB_OUTPUT" ;;
-            i686)    echo "platform=linux/386"    >> "$GITHUB_OUTPUT" ;;
-            *) echo "unknown arch: ${{ matrix.arch }}" >&2; exit 1 ;;
-          esac
-
-      # QEMU is needed for any non-native arch. setup-qemu-action
-      # registers the binfmt_misc handlers so docker run --platform
-      # works for arm64, arm/v7, and 386 on the x86_64 host.
+      # QEMU is needed only for non-native arches on x86_64 runners.
+      # aarch64 runs natively on ubuntu-24.04-arm; x86_64 is the host.
       - name: Set up QEMU emulation
-        if: matrix.arch != 'x86_64'
+        if: matrix.qemu
         uses: docker/setup-qemu-action@v3
         with:
-          platforms: arm64,arm,386
+          platforms: arm,386
 
       - name: Write dev GPG key to disk
         env:
@@ -103,7 +113,7 @@ jobs:
           # Bind-mount /tmp so the GPG key files (written above) are
           # visible inside the container as /tmp/curio-dev.asc etc.
           docker run --rm \
-            --platform "${{ steps.platform.outputs.platform }}" \
+            --platform "${{ matrix.platform }}" \
             -v "$PWD:/work" \
             -v /tmp:/tmp \
             -w /work \
