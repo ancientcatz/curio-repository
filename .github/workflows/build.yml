@@ -12,6 +12,7 @@ on:
       - 'packages/**/PKGBUILD'
       - 'builder/**'
       - 'config/**'
+      - 'scripts/dev/**'
       - '.github/workflows/build.yml'
       - '.github/workflows/test.yml'
   workflow_dispatch:
@@ -37,33 +38,26 @@ jobs:
         run: |
           set -euxo pipefail
 
-          # The container's Termux user is uid 1000:1000. Make the
+          # The container Termux user is uid 1000:1000. Make the
           # workspace writable by that user so makepkg can write build
           # artifacts to the bind mount. Ownership is restored before
           # the artifact upload step so upload-artifact (running as
           # the runner user) can read the results.
           sudo chown -R 1000:1000 "$PWD"
 
+          # Determine build target from the workflow_dispatch input.
           PKG_INPUT="${{ inputs.package || '' }}"
-          BUILD_CMD="build-all"
           if [ -n "$PKG_INPUT" ]; then
-            BUILD_CMD="build $PKG_INPUT"
+            BUILD_ARGS=("build" "$PKG_INPUT")
+          else
+            BUILD_ARGS=("build-all")
           fi
 
           docker run --rm \
             -v "$PWD:/work" \
             -w /work \
             "$TERMUX_IMAGE" \
-            bash -lc '
-              set -euxo pipefail
-              # Task requirement: install llvm and binutils before
-              # makepkg. Some PKGBUILDs need llvm-config or a fresh ld.
-              pacman -Syu --noconfirm --overwrite "*" llvm binutils
-              # Invoke via `bash` explicitly: the shebang
-              # #!/usr/bin/env bash does not resolve inside Termux
-              # (no /usr/bin/env in the container's $PREFIX-only world).
-              bash ./builder/curio-builder '"$BUILD_CMD"'
-            '
+            bash scripts/dev/build-in-container.sh "${BUILD_ARGS[@]}"
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
 
