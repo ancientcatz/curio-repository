@@ -15,11 +15,17 @@ ARCH="${1:-x86_64}"
 PREFIX=/data/data/com.termux/files/usr
 CONF="$PREFIX/etc/pacman.conf"
 
-# repo-add uses bsdtar to read package archives. In Termux, bsdtar
-# ships as its own package (not from libarchive as on host Arch) and
-# spawns an external zstd binary to decompress .pkg.tar.zst files.
-# Install both so repo-add can read the .zst archives makepkg produces.
-pacman -Syu --noconfirm --overwrite "*" bsdtar zstd
+# repo-add uses bsdtar to read package archives. In Termux:
+#   bsdtar   the binary (its own package, not from libarchive)
+#   libarchive  the library bsdtar links against; without libzstd
+#               linked at build time it spawns external zstd, which
+#               fails on some .tar.zst frames with status 70
+#   libzstd  the zstd shared library; lets libarchive decompress
+#            .tar.zst internally
+#   zstd     the zstd binary, fallback path
+# Install all four so .pkg.tar.zst files produced by makepkg can be
+# read by repo-add.
+pacman -Syu --noconfirm --overwrite "*" bsdtar libarchive libzstd zstd
 
 # 1. Generate repository metadata for the target arch.
 bash ./builder/curio-builder repo "$ARCH"
