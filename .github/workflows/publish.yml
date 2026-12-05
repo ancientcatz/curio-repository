@@ -95,6 +95,43 @@ jobs:
             echo "CURIO_GPG_PUBKEY_FILE=$PWD/repo/curio-dev.pub.asc" >> "$GITHUB_ENV"
           fi
 
+      - name: Import GPG private key and sign databases
+        env:
+          CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+        run: |
+          if [ -z "$CURIO_GPG_KEY" ] || [ -z "$CURIO_GPG_KEY_ID" ]; then
+            echo "GPG signing not configured; skipping database signing."
+            exit 0
+          fi
+          # Import the private key into the runner's gpg keyring.
+          printf '%s' "$CURIO_GPG_KEY" | gpg --batch --import
+          # Trust our own key ultimately so gpg does not prompt.
+          gpg --batch --yes --command-fd 0 --edit-key "$CURIO_GPG_KEY_ID" <<EOF
+          trust
+          5
+          y
+          quit
+          EOF
+          # Sign each arch's database and files database. The test
+          # workflow generated unsigned databases (it only had the
+          # public key); signing happens here where the private key
+          # is available.
+          for db in repo/*/curio.db.tar.gz repo/*/curio.files.tar.gz; do
+            [ -f "$db" ] || continue
+            if [ -f "$db.sig" ]; then
+              echo "already signed: $db.sig"
+              continue
+            fi
+            echo "signing $db"
+            gpg --batch --yes --detach-sign \
+                --local-user "$CURIO_GPG_KEY_ID" \
+                --output "$db.sig" \
+                "$db"
+          done
+          echo "--- signed files ---"
+          find repo -name '*.sig' -type f | sort
+
       - name: Verify aws CLI is available
         run: aws --version
 
