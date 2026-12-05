@@ -62,9 +62,9 @@ jobs:
           # download-artifact@v8 with pattern + merge-multiple:false
           # extracts each artifact into a subdirectory named after
           # the artifact (e.g. repo-staging/repo-metadata-x86_64/).
-          # The uploaded path was repo-artifacts/, so the extracted
-          # tree is:
-          #   repo-staging/repo-metadata-<arch>/repo/<arch>/
+          # The test workflow uploads repo-artifacts/ which contains
+          # <arch>/ directly, so the extracted tree is:
+          #   repo-staging/repo-metadata-<arch>/<arch>/
           #   repo-staging/repo-metadata-<arch>/keys/
           echo "--- downloaded staging tree ---"
           find repo-staging -maxdepth 4 -type f | sort
@@ -74,11 +74,11 @@ jobs:
             [ -d "$arch_dir" ] || continue
             arch="$(basename "$arch_dir" | sed 's/^repo-metadata-//')"
             echo "processing arch: $arch from $arch_dir"
-            if [ -d "$arch_dir/repo/$arch" ]; then
+            if [ -d "$arch_dir/$arch" ]; then
               mkdir -p "repo/$arch"
-              cp -a "$arch_dir/repo/$arch/." "repo/$arch/"
+              cp -a "$arch_dir/$arch/." "repo/$arch/"
             else
-              echo "WARNING: no repo/$arch under $arch_dir" >&2
+              echo "WARNING: no $arch/ under $arch_dir" >&2
               find "$arch_dir" -maxdepth 3 -type f | head -10 >&2
             fi
             # Pubkey, if present (only from the first arch that carries it).
