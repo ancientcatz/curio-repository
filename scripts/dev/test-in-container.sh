@@ -42,13 +42,16 @@ bash ./builder/curio-builder --arch "$ARCH" repo "$ARCH"
 echo "--- generated repo tree ---"
 find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
 
-# 2. Register the repository in pacman.conf. Single quotes keep $arch
-#    literal so pacman expands it at sync time against the [options]
-#    Architecture value baked into the termux-docker-pacman image.
-if ! grep -q "^\[curio\]" "$CONF"; then
+# 2. Register the repository in pacman.conf. The section name must
+#    match CURIO_REPO_NAME so pacman fetches the right database file.
+#    Single quotes keep $arch literal so pacman expands it at sync
+#    time against the [options] Architecture value baked into the
+#    termux-docker-pacman image.
+REPO_NAME="${CURIO_REPO_NAME:-curio}"
+if ! grep -q "^\[$REPO_NAME\]" "$CONF"; then
     {
         echo ""
-        echo "[curio]"
+        echo "[$REPO_NAME]"
         echo 'Server = file:///work/repo/$arch'
         echo "SigLevel = $SIGLEVEL"
     } >> "$CONF"
