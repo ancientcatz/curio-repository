@@ -58,25 +58,30 @@ jobs:
 
       - name: Assemble repo/ tree
         run: |
-          # download-artifact places each artifact in its own
-          # subdirectory named repo-metadata-<arch>. The contents
-          # include a per-arch repo subdirectory and (optionally) a
-          # keys/ directory. Assemble into a single repo/ tree:
-          #   repo/<arch>/
-          #     <pkg>.pkg.tar.xz (+.sig)
-          #     curio.db.tar.gz    (+.sig)
-          #     curio.files.tar.gz (+.sig)
-          #   repo/curio-dev.pub.asc
+          set -x
+          # download-artifact@v8 with pattern + merge-multiple:false
+          # extracts each artifact into a subdirectory named after
+          # the artifact (e.g. repo-staging/repo-metadata-x86_64/).
+          # The uploaded path was repo-artifacts/, so the extracted
+          # tree is:
+          #   repo-staging/repo-metadata-<arch>/repo/<arch>/
+          #   repo-staging/repo-metadata-<arch>/keys/
+          echo "--- downloaded staging tree ---"
+          find repo-staging -maxdepth 4 -type f | sort
+
           mkdir -p repo
           for arch_dir in repo-staging/repo-metadata-*/; do
             [ -d "$arch_dir" ] || continue
             arch="$(basename "$arch_dir" | sed 's/^repo-metadata-//')"
+            echo "processing arch: $arch from $arch_dir"
             if [ -d "$arch_dir/repo/$arch" ]; then
               mkdir -p "repo/$arch"
               cp -a "$arch_dir/repo/$arch/." "repo/$arch/"
+            else
+              echo "WARNING: no repo/$arch under $arch_dir" >&2
+              find "$arch_dir" -maxdepth 3 -type f | head -10 >&2
             fi
-            # Pubkey, if present (only from the first arch that
-            # carries it).
+            # Pubkey, if present (only from the first arch that carries it).
             if [ -d "$arch_dir/keys" ] && [ ! -f "repo/curio-dev.pub.asc" ]; then
               cp -a "$arch_dir/keys/." repo/
             fi
