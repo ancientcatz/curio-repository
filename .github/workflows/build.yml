@@ -1,24 +1,20 @@
 name: build
 
-# Build packages inside termux/termux-docker-pacman for every Termux
-# target arch (aarch64, arm, x86_64, i686), upload the per-arch
-# package archives as workflow artifacts, and call test.yml to verify
-# each arch's repo works end-to-end with pacman.
-#
-# Runner selection:
-#   x86_64  ubuntu-24.04      native
-#   aarch64 ubuntu-24.04-arm  native arm64 runner
-#   arm     ubuntu-24.04      QEMU linux/arm/v7
-#   i686    ubuntu-24.04      QEMU linux/386
-#
-# QEMU-emulated builds of large C codebases (binutils) are slow; the
-# build job timeout is raised to 240 minutes to accommodate them.
+# Build packages inside termux/termux-docker-pacman for the two
+# natively-buildable Termux architectures: aarch64 (on an arm64 GHA
+# runner) and x86_64 (on an x86_64 GHA runner). arm and i686 are not
+# built; they require QEMU emulation that is too slow for large C
+# codebases like binutils. Cross-compilation support may be added
+# later through a dedicated toolchain image.
 
 on:
   push:
     branches: [feat/curio-builder]
     paths:
       - 'packages/**/PKGBUILD'
+      - 'packages/**/.SRCINFO'
+      - 'packages/**/.nvchecker.toml'
+      - 'packages/**/REUSE.toml'
       - 'builder/**'
       - 'config/**'
       - 'scripts/dev/**'
@@ -37,21 +33,10 @@ permissions:
 env:
   TERMUX_IMAGE: termux/termux-docker-pacman:latest
 
-# Allow the same workflow to run concurrently for different triggers
-# (push + workflow_dispatch). Without this, GitHub may cancel an
-# in-progress run when a new one starts.
-concurrency:
-  group: build-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
-    # QEMU-emulated arches (arm, i686) are slow and may hit runner
-    # resource limits. Don't let a cancellation there fail the whole
-    # workflow; x86_64 and aarch64 are the primary targets.
-    continue-on-error: ${{ matrix.qemu }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -59,29 +44,11 @@ jobs:
           - arch: x86_64
             runner: ubuntu-24.04
             platform: linux/amd64
-            qemu: false
           - arch: aarch64
             runner: ubuntu-24.04-arm
             platform: linux/arm64
-            qemu: false
-          - arch: arm
-            runner: ubuntu-24.04
-            platform: linux/arm/v7
-            qemu: true
-          - arch: i686
-            runner: ubuntu-24.04
-            platform: linux/386
-            qemu: true
     steps:
       - uses: actions/checkout@v7
-
-      # QEMU is needed only for non-native arches on x86_64 runners.
-      # aarch64 runs natively on ubuntu-24.04-arm; x86_64 is the host.
-      - name: Set up QEMU emulation
-        if: matrix.qemu
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm,386
 
       - name: Write dev GPG key to disk
         env:
@@ -154,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [aarch64, arm, x86_64, i686]
+        arch: [aarch64, x86_64]
     uses: ./.github/workflows/test.yml
     with:
       run_id: ${{ github.run_id }}

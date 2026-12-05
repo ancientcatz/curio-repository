@@ -6,6 +6,8 @@ name: test
 # binary function. Runs in a fresh termux/termux-docker-pacman
 # container at the matching platform so the test starts from a clean
 # pacman state.
+#
+# Only aarch64 and x86_64 are tested; both run on native GHA runners.
 
 on:
   workflow_call:
@@ -15,7 +17,7 @@ on:
         required: true
         type: string
       arch:
-        description: 'Termux arch to test (x86_64, aarch64, arm, i686).'
+        description: 'Termux arch to test (x86_64 or aarch64).'
         required: true
         type: string
   workflow_dispatch:
@@ -25,7 +27,7 @@ on:
         required: true
         type: string
       arch:
-        description: 'Termux arch to test (x86_64, aarch64, arm, i686).'
+        description: 'Termux arch to test (x86_64 or aarch64).'
         required: true
         type: string
 
@@ -37,14 +39,9 @@ env:
 
 jobs:
   test:
-    # Use the native arm64 runner for aarch64; everything else runs
-    # on x86_64 (with QEMU for arm and i686).
+    # Native arm64 runner for aarch64; native x86_64 runner otherwise.
     runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 60
-    # QEMU-emulated arches may not have a build artifact if the build
-    # job was cancelled or failed with continue-on-error. Don't fail
-    # the whole workflow for those.
-    continue-on-error: ${{ inputs.arch == 'arm' || inputs.arch == 'i686' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -52,18 +49,10 @@ jobs:
         id: platform
         run: |
           case "${{ inputs.arch }}" in
-            x86_64)  echo "platform=linux/amd64"  >> "$GITHUB_OUTPUT" ;;
-            aarch64) echo "platform=linux/arm64"  >> "$GITHUB_OUTPUT" ;;
-            arm)     echo "platform=linux/arm/v7" >> "$GITHUB_OUTPUT" ;;
-            i686)    echo "platform=linux/386"    >> "$GITHUB_OUTPUT" ;;
-            *) echo "unknown arch: ${{ inputs.arch }}" >&2; exit 1 ;;
+            x86_64)  echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
+            aarch64) echo "platform=linux/arm64" >> "$GITHUB_OUTPUT" ;;
+            *) echo "unsupported arch: ${{ inputs.arch }}" >&2; exit 1 ;;
           esac
-
-      - name: Set up QEMU emulation
-        if: inputs.arch != 'x86_64'
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64,arm,386
 
       - name: Download build artifacts for ${{ inputs.arch }}
         uses: actions/download-artifact@v8
