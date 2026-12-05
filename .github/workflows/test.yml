@@ -65,56 +65,20 @@ jobs:
         run: |
           set -euxo pipefail
 
+          # Always restore workspace ownership, even if the docker run
+          # fails. Otherwise the post-job cleanup cannot write to
+          # .git/config (workspace was chowned to uid 1000 for the
+          # Termux user) and later steps cannot read the repo files.
+          trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
+
           docker run --rm \
             -v "$PWD:/work" \
             -w /work \
             "$TERMUX_IMAGE" \
-            bash -lc '
-              set -euxo pipefail
-
-              PREFIX=/data/data/com.termux/files/usr
-              CONF="$PREFIX/etc/pacman.conf"
-
-              # 1. Generate repository metadata for x86_64 only
-              #    (the host arch of this runner).
-              bash ./builder/curio-builder repo x86_64
-
-              echo "--- generated repo tree ---"
-              find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
-
-              # 2. Register the repository in pacman.conf. Single quotes
-              #    keep $arch literal so pacman expands it at sync time.
-              if ! grep -q "^\[curio\]" "$CONF"; then
-                {
-                  echo ""
-                  echo "[curio]"
-                  echo "Server = file:///work/repo/$arch"
-                  echo "SigLevel = Optional"
-                } >> "$CONF"
-              fi
-
-              # 3. Synchronize.
-              pacman -Sy
-
-              # 4. Search.
-              pacman -Ss arm-none-eabi-binutils
-
-              # 5. Info from repo.
-              pacman -Si arm-none-eabi-binutils
-
-              # 6. Install.
-              pacman -S --noconfirm --overwrite "*" arm-none-eabi-binutils
-
-              # 7. Verify the binaries are present and run.
-              arm-none-eabi-as --version | head -1
-              arm-none-eabi-ld --version | head -1
-              arm-none-eabi-objcopy --version | head -1
-
-              # 8. Confirm pacman -Q sees it.
-              pacman -Q arm-none-eabi-binutils
-            '
+            bash scripts/dev/test-in-container.sh x86_64
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
+          trap - EXIT
 
       - name: Collect repo metadata artifact
         run: |
