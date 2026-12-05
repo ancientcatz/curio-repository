@@ -1,0 +1,413 @@
+name: ci
+
+# Consolidated CI/CD pipeline for the Curio package repository.
+#
+# Triggers:
+#   push          to alpha or main when packages/** changes
+#   pull_request  when packages/** changes
+#   workflow_dispatch  with optional `packages` input for manual rebuilds
+#
+# Jobs:
+#   lint     validate PKGBUILDs + duplicate check against our own repos
+#   build    matrix (aarch64, x86_64) inside the curio-builder image
+#   test     integration test per arch (pacman sync/search/install)
+#   publish  upload to R2, conditional on push to alpha or main
+#
+# Branch-based repo routing:
+#   alpha branch  -> curio-alpha repo on R2
+#   main branch   -> curio repo on R2
+#
+# PR builds never publish. Manual dispatch bumps pkgrel, commits,
+# builds, and publishes to the branch's repo.
+
+on:
+  push:
+    branches: [alpha, main]
+    paths:
+      - 'packages/**'
+      - 'builder/**'
+      - 'config/**'
+      - 'scripts/dev/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'builder/**'
+      - 'config/**'
+      - 'scripts/dev/**'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 'Space-separated package names to rebuild (bumps pkgrel). Empty: build all.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  packages: read
+
+env:
+  BUILDER_IMAGE: ghcr.io/cestrenium/curio-builder:latest
+
+# Cancel in-progress PR runs when a new push arrives. Push and
+# dispatch runs are never cancelled.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    outputs:
+      repo-name: ${{ steps.repo.outputs.name }}
+      should-publish: ${{ steps.publish-check.outputs.should }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine repo name from branch
+        id: repo
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            echo "name=curio" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=curio-alpha" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check if this is a publish-eligible push
+        id: publish-check
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && \
+             { [ "${{ github.ref }}" = "refs/heads/alpha" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; }; then
+            echo "should=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate PKGBUILDs
+        run: |
+          bash scripts/dev/lint.sh
+
+      - name: Check for duplicate packages in our repos
+        if: steps.publish-check.outputs.should == 'true'
+        env:
+          CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+        run: |
+          bash scripts/dev/lint.sh --check-duplicates \
+            "${{ steps.repo.outputs.name }}" \
+            aarch64 x86_64
+
+      - name: Bump pkgrel for manually requested packages
+        if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
+        run: |
+          for pkg in ${{ inputs.packages }}; do
+            bash scripts/dev/bump-pkgrel.sh "$pkg"
+          done
+
+      - name: Commit pkgrel bumps
+        if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
+        run: |
+          git config user.name "Líng Yì"
+          git config user.email "ancientcatz@proton.me"
+          git add packages/
+          git commit -m "chore: bump pkgrel for ${{ inputs.packages }}" || exit 0
+          git push
+
+  build:
+    needs: lint
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # For workflow_dispatch with pkgrel bumps, checkout the
+          # latest commit (which includes the bump).
+          ref: ${{ github.ref }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write dev GPG key to disk
+        env:
+          CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
+          CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
+        run: |
+          if [ -n "$CURIO_GPG_KEY" ]; then
+            printf '%s' "$CURIO_GPG_KEY" > /tmp/curio-dev.asc
+            chmod 600 /tmp/curio-dev.asc
+            sudo chown 1000:1000 /tmp/curio-dev.asc
+          fi
+          if [ -n "$CURIO_GPG_PUBKEY" ]; then
+            printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio-dev.pub.asc
+            chmod 644 /tmp/curio-dev.pub.asc
+            sudo chown 1000:1000 /tmp/curio-dev.pub.asc
+          fi
+
+      - name: Build in curio-builder image
+        env:
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+        run: |
+          set -euxo pipefail
+          sudo chown -R 1000:1000 "$PWD"
+
+          # For workflow_dispatch with specific packages, build only
+          # those. Otherwise build all.
+          PKG_INPUT="${{ inputs.packages || '' }}"
+          if [ -n "$PKG_INPUT" ]; then
+            BUILD_ARGS=()
+            for pkg in $PKG_INPUT; do
+              BUILD_ARGS+=("build" "$pkg")
+            done
+            # Build each package individually.
+            for pkg in $PKG_INPUT; do
+              docker run --rm \
+                --platform "${{ matrix.platform }}" \
+                -v "$PWD:/work" \
+                -v /tmp:/tmp \
+                -w /work \
+                -e CURIO_GPG_KEY_ID \
+                "$BUILDER_IMAGE" \
+                bash scripts/dev/build-in-container.sh "${{ matrix.arch }}" build "$pkg"
+            done
+          else
+            docker run --rm \
+              --platform "${{ matrix.platform }}" \
+              -v "$PWD:/work" \
+              -v /tmp:/tmp \
+              -w /work \
+              -e CURIO_GPG_KEY_ID \
+              "$BUILDER_IMAGE" \
+              bash scripts/dev/build-in-container.sh "${{ matrix.arch }}" build-all
+          fi
+
+          sudo chown -R "$(id -u):$(id -g)" "$PWD"
+
+      - name: Collect build artifacts
+        run: |
+          mkdir -p artifacts/output artifacts/logs artifacts/keys
+          [ -d build/output ] && cp -a build/output/. artifacts/output/ || true
+          [ -d build/logs   ] && cp -a build/logs/.   artifacts/logs/   || true
+          [ -d keys         ] && cp -a keys/.         artifacts/keys/   || true
+          find artifacts -type f | sort
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-output-${{ matrix.arch }}
+          path: artifacts/
+          retention-days: 14
+          if-no-files-found: error
+
+  test:
+    needs: [lint, build]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    env:
+      CURIO_REPO_NAME: ${{ needs.lint.outputs.repo-name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Map arch to Docker platform
+        id: platform
+        run: |
+          case "${{ matrix.arch }}" in
+            x86_64)  echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
+            aarch64) echo "platform=linux/arm64" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: build-output-${{ matrix.arch }}
+          path: build
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Stage packages and write pubkey
+        env:
+          CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
+        run: |
+          mkdir -p build/output keys
+          if [ -d build/output/output ]; then
+            mv build/output/output/* build/output/ 2>/dev/null || true
+            rmdir build/output/output 2>/dev/null || true
+          fi
+          if [ -d build/keys ]; then
+            cp -a build/keys/. keys/ 2>/dev/null || true
+          fi
+          if [ -n "$CURIO_GPG_PUBKEY" ]; then
+            printf '%s' "$CURIO_GPG_PUBKEY" | sudo tee "$PWD/curio-dev.pub.asc" > /dev/null
+            sudo chmod 644 "$PWD/curio-dev.pub.asc"
+            sudo chown 1000:1000 "$PWD/curio-dev.pub.asc"
+          fi
+          sudo chown -R 1000:1000 "$PWD"
+
+      - name: Integration test
+        env:
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+          CURIO_REPO_NAME: ${{ needs.lint.outputs.repo-name }}
+        run: |
+          set -euxo pipefail
+          trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
+
+          docker run --rm \
+            --platform "${{ steps.platform.outputs.platform }}" \
+            -v "$PWD:/work" \
+            -v /tmp:/tmp \
+            -w /work \
+            -e CURIO_GPG_KEY_ID \
+            -e CURIO_REPO_NAME \
+            "$BUILDER_IMAGE" \
+            bash -c '
+              if [ -f /work/curio-dev.pub.asc ]; then
+                cp /work/curio-dev.pub.asc /tmp/curio-dev.pub.asc
+                chmod 644 /tmp/curio-dev.pub.asc
+              fi
+              exec bash scripts/dev/test-in-container.sh '"${{ matrix.arch }}"'
+            '
+
+          sudo chown -R "$(id -u):$(id -g)" "$PWD"
+          trap - EXIT
+
+      - name: Collect repo metadata
+        run: |
+          mkdir -p repo-artifacts
+          [ -d repo ] && cp -a repo/. repo-artifacts/ || true
+          [ -d keys ] && cp -a keys/. repo-artifacts/ || true
+          find repo-artifacts -type f | sort
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: repo-metadata-${{ matrix.arch }}
+          path: repo-artifacts/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    needs: [lint, test]
+    if: needs.lint.outputs.should-publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CURIO_REPO_NAME: ${{ needs.lint.outputs.repo-name }}
+      CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
+      CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+      CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+      CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Download per-arch repo metadata
+        uses: actions/download-artifact@v8
+        with:
+          pattern: repo-metadata-*
+          merge-multiple: false
+          path: repo-staging
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble repo tree
+        run: |
+          set -x
+          mkdir -p repo
+          for arch_dir in repo-staging/repo-metadata-*/; do
+            [ -d "$arch_dir" ] || continue
+            arch="$(basename "$arch_dir" | sed 's/^repo-metadata-//')"
+            if [ -d "$arch_dir/$arch" ]; then
+              mkdir -p "repo/$arch"
+              cp -a "$arch_dir/$arch/." "repo/$arch/"
+            fi
+            if [ -f "$arch_dir/curio-dev.pub.asc" ] && [ ! -f "repo/curio-dev.pub.asc" ]; then
+              cp -a "$arch_dir/curio-dev.pub.asc" repo/
+            fi
+          done
+          find repo -maxdepth 3 -type f | sort
+
+      - name: Write pubkey from secret
+        env:
+          CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
+        run: |
+          if [ -n "$CURIO_GPG_PUBKEY" ]; then
+            printf '%s' "$CURIO_GPG_PUBKEY" > repo/curio-dev.pub.asc
+            echo "CURIO_GPG_PUBKEY_FILE=$PWD/repo/curio-dev.pub.asc" >> "$GITHUB_ENV"
+          fi
+
+      - name: Sign databases with GPG
+        env:
+          CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
+        run: |
+          if [ -z "$CURIO_GPG_KEY" ] || [ -z "$CURIO_GPG_KEY_ID" ]; then
+            exit 0
+          fi
+          printf '%s' "$CURIO_GPG_KEY" | gpg --batch --import
+          gpg --batch --yes --command-fd 0 --edit-key "$CURIO_GPG_KEY_ID" <<EOF
+          trust
+          5
+          y
+          quit
+          EOF
+          for db in repo/*/curio.db.tar.gz repo/*/curio.files.tar.gz; do
+            [ -f "$db" ] || continue
+            [ -f "$db.sig" ] && continue
+            gpg --batch --yes --detach-sign \
+                --local-user "$CURIO_GPG_KEY_ID" \
+                --output "$db.sig" "$db"
+          done
+
+      - name: Verify aws CLI
+        run: aws --version
+
+      - name: Publish to R2 (${{ needs.lint.outputs.repo-name }})
+        run: |
+          echo "Publishing to repo: $CURIO_REPO_NAME"
+          ./builder/curio-builder publish
+
+      - name: Verify public URL
+        run: |
+          set -euxo pipefail
+          PUBLIC_BASE="$CURIO_R2_PUBLIC_URL/$CURIO_REPO_NAME"
+          for arch in aarch64 x86_64; do
+            URL="$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.tar.gz"
+            echo "Fetching $URL"
+            curl -fsSL -o "/tmp/db.$arch" "$URL"
+            ENTRY_COUNT=$(tar tzf "/tmp/db.$arch" | grep -c '/desc$' || true)
+            echo "$arch: $ENTRY_COUNT package entries"
+            test "$ENTRY_COUNT" -ge 1
+            if [ -n "$CURIO_GPG_KEY_ID" ]; then
+              curl -fsSL -o /dev/null "$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.tar.gz.sig"
+            fi
+          done
+          if [ -n "$CURIO_GPG_KEY_ID" ]; then
+            curl -fsSL -o /dev/null "$PUBLIC_BASE/curio-dev.pub.asc"
+          fi
