@@ -82,8 +82,10 @@ jobs:
               find "$arch_dir" -maxdepth 3 -type f | head -10 >&2
             fi
             # Pubkey, if present (only from the first arch that carries it).
-            if [ -d "$arch_dir/keys" ] && [ ! -f "repo/curio-dev.pub.asc" ]; then
-              cp -a "$arch_dir/keys/." repo/
+            # The test artifact stores it as curio-dev.pub.asc at the root
+            # of the extracted directory (not under keys/).
+            if [ -f "$arch_dir/curio-dev.pub.asc" ] && [ ! -f "repo/curio-dev.pub.asc" ]; then
+              cp -a "$arch_dir/curio-dev.pub.asc" repo/
             fi
           done
           echo "--- assembled repo tree ---"
