@@ -15,10 +15,11 @@ ARCH="${1:-x86_64}"
 PREFIX=/data/data/com.termux/files/usr
 CONF="$PREFIX/etc/pacman.conf"
 
-# repo-add depends on bsdtar. In Termux, bsdtar ships as its own
-# package (not from libarchive as on host Arch). The base
-# termux-docker-pacman image does not include it.
-pacman -Syu --noconfirm --overwrite "*" bsdtar
+# repo-add uses bsdtar to read package archives. In Termux, bsdtar
+# ships as its own package (not from libarchive as on host Arch) and
+# spawns an external zstd binary to decompress .pkg.tar.zst files.
+# Install both so repo-add can read the .zst archives makepkg produces.
+pacman -Syu --noconfirm --overwrite "*" bsdtar zstd
 
 # 1. Generate repository metadata for the target arch.
 bash ./builder/curio-builder repo "$ARCH"
