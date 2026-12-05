@@ -72,12 +72,12 @@ RUN pacman -Sy --noconfirm --needed \
       zstd \
       ccache \
       ndk-sysroot \
- && pacman -Scc --noconfirm
+ && pacman -Scc --noconfirm \
+ && rm -rf /data/data/com.termux/files/usr/var/cache/pacman/pkg/*
 
-# Clean the package cache with pacman -Scc. This removes all cached
-# packages and sync database copies, minimizing the image layer size.
-# The sync database is re-fetched on demand by the first pacman -Sy
-# call in a container.
+# pacman -Scc clears the sync databases but does not always remove
+# every downloaded .pkg.tar.* from the package cache. The rm -rf
+# fallback ensures no cached packages bloat the image layer.
 
 # The base image sets USER 1000:1000 (the Termux system user), PATH,
 # HOME, TMPDIR, ANDROID_DATA, ANDROID_ROOT. No override needed.
