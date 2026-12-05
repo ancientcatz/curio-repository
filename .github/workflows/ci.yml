@@ -74,11 +74,13 @@ jobs:
             echo "name=curio-alpha" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check if this is a publish-eligible push
+      - name: Check if this is a publish-eligible event
         id: publish-check
         run: |
-          if [ "${{ github.event_name }}" = "push" ] && \
-             { [ "${{ github.ref }}" = "refs/heads/alpha" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; }; then
+          EVENT="${{ github.event_name }}"
+          REF="${{ github.ref }}"
+          if { [ "$EVENT" = "push" ] || [ "$EVENT" = "workflow_dispatch" ]; } && \
+             { [ "$REF" = "refs/heads/alpha" ] || [ "$REF" = "refs/heads/main" ]; }; then
             echo "should=true" >> "$GITHUB_OUTPUT"
           else
             echo "should=false" >> "$GITHUB_OUTPUT"
