@@ -379,7 +379,7 @@ jobs:
           y
           quit
           EOF
-          for db in repo/*/curio.db.tar.gz repo/*/curio.files.tar.gz; do
+          for db in repo/*/"$CURIO_REPO_NAME".db.tar.gz repo/*/"$CURIO_REPO_NAME".files.tar.gz; do
             [ -f "$db" ] || continue
             [ -f "$db.sig" ] && continue
             gpg --batch --yes --detach-sign \
