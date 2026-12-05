@@ -16,10 +16,11 @@ PREFIX=/data/data/com.termux/files/usr
 CONF="$PREFIX/etc/pacman.conf"
 
 # repo-add uses bsdtar to read package archives. Install bsdtar and
-# xz (libarchive in Termux does not link libzstd at build time, so
-# .tar.zst is unreliable; we build with .pkg.tar.xz instead, which
-# libarchive handles internally).
-pacman -Syu --noconfirm --overwrite "*" bsdtar xz
+# xz-utils (which provides liblzma). libarchive in Termux links
+# liblzma, so .pkg.tar.xz archives work natively once liblzma is on
+# the system. We use .pkg.tar.xz as PKGEXT because libarchive in
+# Termux is not linked against libzstd, making .pkg.tar.zst unreliable.
+pacman -Syu --noconfirm --overwrite "*" bsdtar xz-utils
 
 # 1. Generate repository metadata for the target arch.
 bash ./builder/curio-builder repo "$ARCH"
