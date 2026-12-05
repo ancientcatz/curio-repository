@@ -20,6 +20,12 @@
 
 FROM termux/termux-docker-pacman:latest
 
+# The base image sets USER 1000:1000, but Docker BuildKit may execute
+# RUN instructions as root during multi-platform builds. Explicitly
+# switch to the Termux system user so pacman does not refuse with
+# "operation blocked, you may not use pacman as root".
+USER 1000:1000
+
 # Sync the package database and install the host-tool set in one
 # transaction to minimize layers. --needed skips packages already
 # installed by the bootstrap. --noconfirm avoids interactive prompts.
