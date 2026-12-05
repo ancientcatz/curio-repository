@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Maintainer: Líng Yì <ancientcatz@proton.me>
+# Contributor: Líng Yì <ancientcatz@proton.me>
+#
+# arm-none-eabi-binutils 2.47 for Termux (pacman).
+#
+# Build:  makepkg -sf
+# Install: pacman -U arm-none-eabi-binutils-2.47-0-<arch>.pkg.tar.xz
+#
+# Binaries land in $PREFIX/bin/arm-none-eabi-{as,ld,objcopy,ar,nm,...}.
+#
+# Notes:
+#   - texinfo is left out on purpose. With no makeinfo on PATH, the
+#     build skips info pages, which we want (they would clash with the
+#     host binutils package anyway).
+#   - Termux ships clang, not gcc, so CC=clang CXX=clang++.
+#   - $PREFIX defaults to /data/data/com.termux/files/usr. Override with
+#     PREFIX=/your/prefix makepkg -sf if needed.
+
+pkgname=arm-none-eabi-binutils
+pkgver=2.47
+pkgrel=0
+pkgdesc="GNU Binutils for the arm-none-eabi bare-metal target (cross-assembler, cross-linker, cross-binutils)"
+arch=('x86_64' 'aarch64' 'arm' 'i686')
+url="https://www.gnu.org/software/binutils/"
+license=('GPL-3.0-or-later')
+groups=()
+
+# Same runtime deps as Termux's own binutils.
+depends=('libc++' 'zlib' 'zstd')
+
+# Only what the build actually needs. texinfo is left out (see header).
+makedepends=('clang' 'make' 'bison' 'flex' 'file' 'binutils' 'bsdtar')
+
+# No conflicts: nothing else in Termux ships arm-none-eabi-* binaries.
+# The host binutils package only provides x86_64/aarch64 tools. We do
+# strip bfd-plugins/libdep.so from this package so it does not fight
+# the host's libdep.so at install time (see package()).
+conflicts=()
+replaces=()
+provides=()
+
+# Bump sha256sums after a version bump with updpkgsums, or:
+#   makepkg -g >> PKGBUILD   # then move the new line into place
+source=("https://sourceware.org/pub/binutils/releases/binutils-${pkgver}.tar.xz")
+sha256sums=('154ab23b60070e8f27013c22977f1129425d67d1e8acd6e13010e617811e4cff')
+noextract=()
+
+_target=arm-none-eabi
+
+# prepare(): work around a Bionic/Termux mismatch in libiberty.
+#
+# pex-unix.c picks its posix_spawn code path when HAVE_POSIX_SPAWN and
+# HAVE_POSIX_SPAWNP are both set, but it only pulls in <spawn.h> (which
+# declares posix_spawnattr_t and posix_spawn_file_actions_t) when
+# HAVE_SPAWN_H is set too.
+#
+# On Termux's API-24 sysroot, the posix_spawn symbols are in libc.so, so
+# AC_CHECK_FUNCS sees them and defines HAVE_POSIX_SPAWN / HAVE_POSIX_SPAWNP.
+# But <spawn.h> is not shipped, so HAVE_SPAWN_H stays unset and the types
+# are undefined at compile time. The build dies in pex-unix.c.
+#
+# Setting ac_cv_func_posix_spawn=no in the environment does not help:
+# the top-level configure passes --cache-file=./config.cache to every
+# sub-configure, and libiberty's configure re-runs the link check and
+# writes "yes" into its own cache, ignoring the override.
+#
+# Fix: make the #ifdef match the include. libiberty then falls back to
+# its vfork + execvp path, which Bionic supports fine.
+
+prepare() {
+    cd "$srcdir/binutils-$pkgver"
+
+    sed -i 's|^#elif defined(HAVE_POSIX_SPAWN) && defined(HAVE_POSIX_SPAWNP)$|#elif defined(HAVE_POSIX_SPAWN) \&\& defined(HAVE_POSIX_SPAWNP) \&\& defined(HAVE_SPAWN_H)|' \
+        libiberty/pex-unix.c
+
+    # Fail loudly if the sed missed, so a future binutils bump does not
+    # silently regress.
+    grep -q '#elif defined(HAVE_POSIX_SPAWN) && defined(HAVE_POSIX_SPAWNP) && defined(HAVE_SPAWN_H)' \
+        libiberty/pex-unix.c \
+        || { echo "prepare(): patch did not apply to libiberty/pex-unix.c" >&2; exit 1; }
+}
+
+# build(): configure and compile.
+#
+# Termux things to know:
+#   - No /bin/sh on Android. $PREFIX/bin/sh is dash, /system/bin/sh is
+#     the system one. Autoconf scripts have #!/bin/sh shebangs, so we
+#     point CONFIG_SHELL at $PREFIX/bin/bash and run configure through
+#     it explicitly.
+#   - Android needs -fPIC everywhere (no fixed text segment).
+#   - clang is the host compiler.
+#   - gdb, gdbserver, sim, gold, nls are off; we do not need them.
+#   - --with-pic so libiberty.a is PIC (some Termux packages link it).
+#
+# The posix_spawn issue is fixed in prepare(), not here, because the
+# cache-file trick above means configure flags cannot turn it off.
+
+build() {
+    cd "$srcdir/binutils-$pkgver"
+
+    local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+    local shell="$prefix/bin/bash"
+
+    CONFIG_SHELL="$shell" \
+    SHELL="$shell" \
+    CC=clang CXX=clang++ \
+    CFLAGS="-O2 -fPIC" CXXFLAGS="-O2 -fPIC" \
+    LDFLAGS="-fPIC" \
+    "$shell" ./configure \
+        --target="$_target" \
+        --prefix="$prefix" \
+        --disable-nls \
+        --disable-werror \
+        --disable-gdb \
+        --disable-gdbserver \
+        --disable-sim \
+        --disable-gold \
+        --enable-targets="$_target" \
+        --enable-plugins \
+        --with-pic
+
+    # Cap at -j4. Phones run out of RAM otherwise.
+    local nproc
+    nproc=$(command -v nproc >/dev/null 2>&1 && nproc || echo 2)
+    [ "$nproc" -gt 4 ] && nproc=4
+
+    make -j"$nproc"
+}
+
+# check() is off by default. binutils' suite is big and slow; the
+# in-package() smoke test below catches the common "as is broken" case.
+# Uncomment, or run: MAKEPKG_ARGS="--check" makepkg -sf
+#
+# check() {
+#     cd "$srcdir/binutils-$pkgver"
+#     make check
+# }
+
+# package(): stage into $pkgdir.
+#
+# make install creates hard links between $PREFIX/bin/arm-none-eabi-as
+# and $PREFIX/arm-none-eabi/bin/as (same inode). makepkg/tar preserves
+# them, so nothing to do on that front.
+
+package() {
+    cd "$srcdir/binutils-$pkgver"
+
+    local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+
+    make DESTDIR="$pkgdir" install
+
+    # Drop files the host binutils package already owns. Without this,
+    # pacman -U fails with "exists in filesystem (owned by binutils)".
+    #   lib/bfd-plugins/  host binutils ships its own libdep.so
+    #   share/info/       info pages; we built --disable-nls, so the
+    #                     dir is mostly empty, but make install makes
+    #                     it anyway
+    #   share/locale/     i18n; should not exist with --disable-nls,
+    #                     removed defensively
+    rm -rf "$pkgdir$prefix/lib/bfd-plugins"
+    rm -rf "$pkgdir$prefix/share/info"
+    rm -rf "$pkgdir$prefix/share/locale"
+
+    # Smoke-test the just-installed as. Its only runtime dep is libc,
+    # so running it from $pkgdir is safe.
+    # .syntax divided so the 2-operand Thumb-1 form "mov r0,#0" assembles
+    # under GAS without complaints.
+    # Both temp files go through mktemp (honors $TMPDIR). Termux has no
+    # /tmp at the root, so a literal /tmp/... path would fail to write
+    # and falsely look like a broken as.
+    local as_bin="$pkgdir$prefix/bin/$_target-as"
+    if [ -x "$as_bin" ]; then
+        local test_src test_out
+        test_src=$(mktemp -t armtest.XXXXXX.s)
+        test_out=$(mktemp -t armtest.XXXXXX.o)
+        printf '.syntax divided\n.cpu arm7tdmi\n.thumb\nmov r0,#0\nbx lr\n' > "$test_src"
+        if "$as_bin" -mcpu=arm7tdmi -mthumb "$test_src" -o "$test_out" 2>/dev/null; then
+            msg2 "sanity test: $_target-as works (produced $(stat -c%s "$test_out")-byte object)"
+        else
+            warning "sanity test: $_target-as failed to assemble the test stub; the package may be unusable"
+        fi
+        rm -f "$test_src" "$test_out"
+    fi
+}
