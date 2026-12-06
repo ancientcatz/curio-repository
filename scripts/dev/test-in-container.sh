@@ -50,39 +50,43 @@ fi
 pacman -Sy
 
 # 4. Detect which packages are in the local repo.
-# Parse the repo database to get package names.
-PKG_NAMES=$(tar tzf "repo/$ARCH/$REPO_NAME.db.tar.gz" 2>/dev/null | \
-    grep '/desc$' | sed 's|/desc$||' | sort -u)
+# Parse the %NAME% field from each desc file in the repo database.
+PKG_NAMES=""
+while IFS= read -r desc_path; do
+    [ -z "$desc_path" ] && continue
+    name="$(tar xOf "repo/$ARCH/$REPO_NAME.db.tar.gz" "$desc_path" 2>/dev/null | \
+        awk '/^%NAME%$/{getline; print; exit}')"
+    if [ -n "$name" ]; then
+        PKG_NAMES="$PKG_NAMES $name"
+    fi
+done < <(tar tzf "repo/$ARCH/$REPO_NAME.db.tar.gz" 2>/dev/null | grep '/desc$' | sort -u)
+
 if [ -z "$PKG_NAMES" ]; then
     echo "ERROR: no packages found in repo database" >&2
     exit 1
 fi
 
-PKG_COUNT=$(echo "$PKG_NAMES" | wc -l)
+PKG_COUNT=$(echo "$PKG_NAMES" | wc -w)
 echo "--- found $PKG_COUNT package(s) in repo ---"
 
 # 5. Search and show info for each package.
-for pkg_entry in $PKG_NAMES; do
-    # pkg_entry is like "curio-keyring-20261206-0"
-    # Extract just the package name for search.
-    # pacman -Ss searches by name; the entry format is name-version-rel.
-    # We search with a pattern that matches the beginning.
-    echo "--- searching for $pkg_entry ---"
-    pacman -Ss "$pkg_entry" || true
-    echo "--- info for $pkg_entry ---"
-    pacman -Si "$pkg_entry" || true
+for pkg in $PKG_NAMES; do
+    echo "--- searching for $pkg ---"
+    pacman -Ss "$pkg" || true
+    echo "--- info for $pkg ---"
+    pacman -Si "$pkg" || true
 done
 
 # 6. Install all packages from the repo.
-for pkg_entry in $PKG_NAMES; do
-    echo "--- installing $pkg_entry ---"
-    pacman -S --noconfirm --overwrite "*" "$pkg_entry"
+for pkg in $PKG_NAMES; do
+    echo "--- installing $pkg ---"
+    pacman -S --noconfirm --overwrite "*" "$pkg"
 done
 
 # 7. Verify installed packages.
-for pkg_entry in $PKG_NAMES; do
-    echo "--- verifying $pkg_entry ---"
-    pacman -Q "$pkg_entry"
+for pkg in $PKG_NAMES; do
+    echo "--- verifying $pkg ---"
+    pacman -Q "$pkg"
 done
 
 echo "--- all tests passed ---"
