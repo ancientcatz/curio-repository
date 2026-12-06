@@ -22,7 +22,7 @@ if [ ! -f "$PKGBUILD" ]; then
 fi
 
 # Read current pkgrel.
-CURRENT=$(awk '/^pkgrel=/{print $2}' "$PKGBUILD")
+CURRENT=$(awk -F= '/^pkgrel=/{print $2}' "$PKGBUILD")
 if [ -z "$CURRENT" ]; then
     echo "bump-pkgrel: no pkgrel found in $PKGBUILD" >&2
     exit 1
