@@ -4,8 +4,8 @@
 //   /               → curio repository index page (static HTML)
 //   /alpha          → curio-alpha repository index page (static HTML)
 //   /install.sh     → redirect to GitHub raw install script
-//   /curio/...      → proxy to R2 (curio repository files)
-//   /curio-alpha/...→ proxy to R2 (curio-alpha repository files)
+//   /curio/...      → static asset first, then R2 proxy
+//   /curio-alpha/...→ static asset first, then R2 proxy
 
 const R2_PUBLIC_URL = 'https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev';
 const INSTALL_SCRIPT_URL = 'https://github.com/cestrenium/curio/raw/refs/heads/alpha/scripts/install.sh';
@@ -24,33 +24,42 @@ export default {
 
     // / → serve the curio (stable) index page.
     if (path === '/' || path === '') {
-      return env.ASSETS.fetch(new Request(url.origin + '/curio/index.html', request));
+      return env.ASSETS.fetch(new Request(url.origin + '/curio/index.html', {
+        method: request.method,
+        headers: request.headers,
+      }));
     }
 
     // /alpha → serve the curio-alpha index page.
-    if (path === '/alpha') {
-      return env.ASSETS.fetch(new Request(url.origin + '/curio-alpha/index.html', request));
+    if (path === '/alpha' || path === '/alpha/') {
+      return env.ASSETS.fetch(new Request(url.origin + '/curio-alpha/index.html', {
+        method: request.method,
+        headers: request.headers,
+      }));
     }
 
-    // Check if the path starts with a known repo name.
+    // For paths under a known repo name, try static assets first.
+    // If the asset doesn't exist (404), proxy to R2.
     for (const repo of REPO_NAMES) {
       const prefix = '/' + repo + '/';
-      if (path === '/' + repo || path.startsWith(prefix)) {
-        let r2Path = path;
-        if (path === '/' + repo) {
-          r2Path = path + '/';
+      if (path.startsWith(prefix)) {
+        // Try static assets first (index.html, _worker.js, etc.).
+        const assetResp = await env.ASSETS.fetch(request);
+        if (assetResp.status !== 404) {
+          return assetResp;
         }
-        const r2Url = R2_PUBLIC_URL + r2Path;
-        const r2Req = new Request(r2Url, request);
+        // Asset not found — proxy to R2.
+        const r2Url = R2_PUBLIC_URL + path;
+        const r2Req = new Request(r2Url, {
+          method: request.method,
+          headers: request.headers,
+        });
         r2Req.headers.delete('host');
-        const r2Resp = await fetch(r2Req);
-        if (r2Resp.status === 404 && !path.endsWith('/')) {
-          return Response.redirect(url.origin + path + '/', 301);
-        }
-        return r2Resp;
+        return fetch(r2Req);
       }
     }
 
+    // Fall through to static assets for everything else.
     return env.ASSETS.fetch(request);
   },
 };
