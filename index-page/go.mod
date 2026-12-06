@@ -1,4 +1,4 @@
-module github.com/cestrenium/curio/index-page
+module curio/index-page
 
 go 1.23
 
