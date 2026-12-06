@@ -21,7 +21,7 @@ permissions:
   packages: write
 
 env:
-  IMAGE_NAME: ghcr.io/cestrenium/curio-builder
+  IMAGE_NAME: ghcr.io/ancientcatz/curio-builder
 
 jobs:
   build-and-push:

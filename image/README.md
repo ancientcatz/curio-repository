@@ -4,7 +4,7 @@ A Docker image that extends `termux/termux-docker-pacman` with the
 host-tool packages needed to build PKGBUILDs natively for the Curio
 Termux pacman repository.
 
-Published to `ghcr.io/cestrenium/curio-builder` for two architectures:
+Published to `ghcr.io/ancientcatz/curio-builder` for two architectures:
 
 | Termux arch | Docker platform | Runner            |
 |-------------|-----------------|-------------------|
@@ -48,7 +48,7 @@ commonly declare as `makedepends`:
 docker run --rm \
   -v "$PWD:/work" \
   -w /work \
-  ghcr.io/cestrenium/curio-builder:latest \
+  ghcr.io/ancientcatz/curio-builder:latest \
   bash -c 'pacman -Syu --noconfirm llvm binutils && ./builder/curio-builder build-all'
 ```
 
@@ -57,7 +57,7 @@ your workspace and chown it to 1000:1000 before invoking makepkg:
 
 ```bash
 sudo chown -R 1000:1000 "$PWD"
-docker run --rm -v "$PWD:/work" -w /work ghcr.io/cestrenium/curio-builder:latest ...
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/ancientcatz/curio-builder:latest ...
 sudo chown -R "$(id -u):$(id -g)" "$PWD"
 ```
 
@@ -80,8 +80,8 @@ QEMU emulation.
 on push to `feat/curio-builder-image` when `image/` changes, and on
 manual dispatch. Tags:
 
-- `ghcr.io/cestrenium/curio-builder:latest` (multi-arch manifest)
-- `ghcr.io/cestrenium/curio-builder:<sha>` (per-commit, multi-arch)
+- `ghcr.io/ancientcatz/curio-builder:latest` (multi-arch manifest)
+- `ghcr.io/ancientcatz/curio-builder:<sha>` (per-commit, multi-arch)
 
 Authentication uses `GITHUB_TOKEN` via `packages: write` permission;
 no separate registry token needed.

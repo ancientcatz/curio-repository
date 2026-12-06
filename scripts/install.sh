@@ -23,9 +23,9 @@ set -eu
 
 R2_URL="https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev"
 KEYRING_PKG="curio-keyring"
-KEYRING_VER="20261205"
+KEYRING_VER="20261206"
 KEYRING_REL="0"
-GPG_KEY_ID="16644DAA03DD07BC"
+GPG_KEY_ID="${CURIO_GPG_KEY_ID:-C6623EF4935D02E3}"
 
 # Repositories to probe. Each entry is "repo_name:db_filename".
 # The db filename is what pacman fetches from the Server URL.

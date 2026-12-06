@@ -293,8 +293,8 @@ func configForRepo(repoName string, installURL string) Config {
 				{Text: "Y", Bold: true},
 				{Text: " when prompted."},
 			},
-			SourceLabel: "github.com/cestrenium/curio",
-			SourceURL:   "https://github.com/cestrenium/curio",
+			SourceLabel: "github.com/ancientcatz/curio-repository",
+			SourceURL:   "https://github.com/ancientcatz/curio-repository",
 		}
 	case "curio-alpha":
 		return Config{
@@ -311,8 +311,8 @@ func configForRepo(repoName string, installURL string) Config {
 				{Text: "Y", Bold: true},
 				{Text: " when prompted."},
 			},
-			SourceLabel: "github.com/cestrenium/curio",
-			SourceURL:   "https://github.com/cestrenium/curio",
+			SourceLabel: "github.com/ancientcatz/curio-repository",
+			SourceURL:   "https://github.com/ancientcatz/curio-repository",
 		}
 	default:
 		return Config{
@@ -853,7 +853,7 @@ func main() {
 	arch := flag.String("arch", "x86_64", "target architecture")
 	r2URL := flag.String("r2-url", "https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev", "R2 public URL")
 	pkgsDir := flag.String("pkgs-dir", "packages", "path to the packages directory for nvchecker")
-	installURL := flag.String("install-url", "https://github.com/cestrenium/curio/raw/refs/heads/alpha/scripts/install.sh", "URL to the install script")
+	installURL := flag.String("install-url", "https://github.com/ancientcatz/curio-repository/raw/refs/heads/alpha/scripts/install.sh", "URL to the install script")
 	outputFile := flag.String("o", "", "output file (default: stdout)")
 	flag.Parse()
 

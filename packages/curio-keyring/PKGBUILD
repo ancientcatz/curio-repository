@@ -3,20 +3,23 @@
 # Curio repository keyring.
 # Installs the GPG public key used to sign Curio repository packages
 # into the pacman keyring and locally signs it so pacman trusts
-# packages signed by the Curio Dev key.
+# packages signed by the Curio signing subkey.
 
 pkgname=curio-keyring
-pkgver=20261205
+pkgver=20261206
 pkgrel=0
 pkgdesc="Curio repository keyring (GPG public key for package signing)"
 arch=('any')
-url="https://github.com/cestrenium/curio"
+url="https://github.com/ancientcatz/curio-repository"
 license=('0BSD')
 install=curio-keyring.install
 source=("curio-dev.pub.asc")
-sha256sums=('00b123c7ace46eef3ba1ab91ff2632215f56e604edd1e3e108aa868f35f99417')
+sha256sums=('SKIP')
 
-_keyid=16644DAA03DD07BC
+# Primary key ID (certification). The signing subkey
+# C0154EAA6442F9E1 is used for package signatures; this keyring
+# installs the full public key block which includes both.
+_keyid=C6623EF4935D02E3
 
 package() {
     install -Dm644 "$srcdir/curio-dev.pub.asc" \

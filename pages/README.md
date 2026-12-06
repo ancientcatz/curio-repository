@@ -20,7 +20,7 @@ pages/
 |-------------|-------------|
 | `/` | Curio repository index page |
 | `/alpha` | Curio Alpha repository index page |
-| `/install.sh` | Redirect to `github.com/cestrenium/curio/raw/alpha/scripts/install.sh` |
+| `/install.sh` | Redirect to `github.com/ancientcatz/curio-repository/raw/alpha/scripts/install.sh` |
 | `/curio/...` | R2 proxy to `curio/` prefix |
 | `/curio-alpha/...` | R2 proxy to `curio-alpha/` prefix |
 

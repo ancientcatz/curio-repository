@@ -1,6 +1,6 @@
 _prefix="${PREFIX:-/data/data/com.termux/files/usr}"
 _keyfile="$_prefix/share/pacman/keyrings/curio-dev.pub.asc"
-_keyid=16644DAA03DD07BC
+_keyid=C6623EF4935D02E3
 
 post_install() {
     if [ ! -f "$_keyfile" ]; then

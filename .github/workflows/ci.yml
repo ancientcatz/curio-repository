@@ -33,12 +33,15 @@ on:
         type: string
 
 permissions:
-  contents: write
-  packages: read
+  contents: write  # for committing pkgrel bumps
+  packages: read   # for pulling the GHCR builder image
 
 env:
-  BUILDER_IMAGE: ghcr.io/cestrenium/curio-builder:latest
+  BUILDER_IMAGE: ghcr.io/ancientcatz/curio-builder:latest
 
+# Concurrency: cancel in-progress PR runs when a new push arrives.
+# Push and dispatch runs are never cancelled (each gets a unique group).
+# This follows TUR's approach of only cancelling PR runs.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -145,8 +148,11 @@ jobs:
       - name: Commit pkgrel bumps
         if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
         run: |
-          git config user.name "Líng Yì"
-          git config user.email "ancientcatz@proton.me"
+          # Use github-actions[bot] identity for all workflow-generated
+          # commits. User-authored commits always use
+          # "Líng Yì <ancientcatz@proton.me>".
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add packages/
           git commit -m "chore: bump pkgrel for ${{ inputs.packages }}" || exit 0
           git push
@@ -156,6 +162,12 @@ jobs:
     if: needs.lint.outputs.changed-packages != ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    # Least-privilege: build jobs only need contents:read and packages:read.
+    # GPG signing key is only passed for push/dispatch (trusted events),
+    # never for PRs.
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -178,7 +190,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # GPG key is only written for trusted events (push/dispatch to
+      # alpha or main). PR builds never receive the signing key.
       - name: Write dev GPG key to disk
+        if: needs.lint.outputs.should-publish == 'true'
         env:
           CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
           CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
@@ -192,6 +207,11 @@ jobs:
             printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio-dev.pub.asc
             chmod 644 /tmp/curio-dev.pub.asc
             sudo chown 1000:1000 /tmp/curio-dev.pub.asc
+            # Also write the public key to the keyring package directory
+            # so the keyring package always ships the latest key.
+            if [ -d packages/curio-keyring ]; then
+              cp /tmp/curio-dev.pub.asc packages/curio-keyring/curio-dev.pub.asc
+            fi
           fi
 
       - name: Build changed packages in curio-builder image
@@ -436,6 +456,9 @@ jobs:
     if: needs.lint.outputs.should-publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      deployments: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -446,25 +469,43 @@ jobs:
         with:
           go-version: '1.23'
 
+      # Cache the compiled Go binary. The cache key is based on the
+      # hash of all Go source files and go.mod/go.sum. The binary is
+      # recompiled only when the source or dependencies change.
+      # Unrelated repository changes do not invalidate the cache.
+      - name: Cache Go binary
+        id: go-cache
+        uses: actions/cache@v4
+        with:
+          path: index-page/curio-index
+          key: curio-index-${{ runner.os }}-${{ hashFiles('index-page/*.go', 'index-page/go.mod', 'index-page/go.sum') }}
+          restore-keys: |
+            curio-index-${{ runner.os }}-
+
+      - name: Compile Go binary
+        if: steps.go-cache.outputs.cache-hit != 'true'
+        run: |
+          cd index-page
+          go build -o curio-index .
+
       - name: Install nvchecker
         run: pip install nvchecker
 
       - name: Generate index pages
         env:
           R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
-          INSTALL_URL: ${{ vars.CURIO_PAGES_URL || 'https://github.com/cestrenium/curio/raw/refs/heads/alpha/scripts/install.sh' }}
+          INSTALL_URL: ${{ vars.CURIO_PAGES_URL || 'https://curio.env.pm/install.sh' }}
         run: |
-          cd index-page
-          go build -o curio-index .
+          # Use the cached or freshly compiled binary.
           REPO_NAME="${{ needs.lint.outputs.repo-name }}"
 
-          ./curio-index \
+          index-page/curio-index \
             -repo "$REPO_NAME" \
             -arch x86_64 \
             -r2-url "$R2_PUBLIC_URL" \
-            -pkgs-dir ../packages \
+            -pkgs-dir packages \
             -install-url "$INSTALL_URL" \
-            -o "../pages/$REPO_NAME/index.html"
+            -o "pages/$REPO_NAME/index.html"
 
           OTHER_REPO=""
           if [ "$REPO_NAME" = "curio-alpha" ]; then
@@ -476,13 +517,13 @@ jobs:
             HTTP=$(curl -sS -o /dev/null -w '%{http_code}' \
               "$R2_PUBLIC_URL/$OTHER_REPO/x86_64/$OTHER_REPO.db.tar.gz" || true)
             if [ "$HTTP" = "200" ]; then
-              ./curio-index \
+              index-page/curio-index \
                 -repo "$OTHER_REPO" \
                 -arch x86_64 \
                 -r2-url "$R2_PUBLIC_URL" \
-                -pkgs-dir ../packages \
+                -pkgs-dir packages \
                 -install-url "$INSTALL_URL" \
-                -o "../pages/$OTHER_REPO/index.html"
+                -o "pages/$OTHER_REPO/index.html"
             fi
           fi
 

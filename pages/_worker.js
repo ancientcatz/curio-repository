@@ -12,7 +12,7 @@
 //   everything else        → static assets
 
 const R2_PUBLIC_URL = 'https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev';
-const INSTALL_SCRIPT_URL = 'https://github.com/cestrenium/curio/raw/refs/heads/alpha/scripts/install.sh';
+const INSTALL_SCRIPT_URL = 'https://github.com/ancientcatz/curio-repository/raw/refs/heads/alpha/scripts/install.sh';
 
 const REPO_NAMES = ['curio', 'curio-alpha'];
 const ARCHES = ['x86_64', 'aarch64', 'arm', 'i686', 'any'];

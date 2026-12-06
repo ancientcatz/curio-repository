@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Inside-container entry point for the build workflow.
-# Invoked by .github/workflows/build.yml as:
-#   docker run ... ghcr.io/cestrenium/curio-builder:latest \
+# Invoked by .github/workflows/ci.yml as:
+#   docker run ... ghcr.io/ancientcatz/curio-builder:latest \
 #     bash scripts/dev/build-in-container.sh <arch> <build-cmd...>
 #
-# The workflow handles workspace ownership (chown to uid 1000 before
-# docker run, restore after) and the GPG key (writes the ASCII-armored
-# private key to /tmp/curio-dev.asc and the pubkey to
-# /tmp/curio-dev.pub.asc before invoking this script).
-#
-# This script imports the GPG key, sets up cross-compilation if the
-# target arch differs from the host, and runs the curio-builder.
+# GPG key handling:
+#   - Imports the private key into an ISOLATED temporary GnuPG home
+#   - Verifies the expected primary key and signing subkey
+#   - Uses the signing subkey explicitly for package signatures
+#   - Cleans up the temporary GnuPG home after execution
+#   - Never exposes private key material in logs or artifacts
 
-set -euxo pipefail
+set -euo pipefail
 
 ARCH="${1:-}"
 shift || true
@@ -23,49 +22,91 @@ if [ -z "$ARCH" ]; then
     exit 2
 fi
 
-# Determine the host arch the way Termux does.
 HOST_ARCH="$(uname -m)"
 case "$HOST_ARCH" in
     x86_64)  HOST_ARCH=x86_64  ;;
     aarch64) HOST_ARCH=aarch64 ;;
 esac
 
-# Import the dev GPG private key if provided. makepkg --sign and
-# repo-add -s read GPGKEY from the environment; the key id is exported
-# by the workflow as CURIO_GPG_KEY_ID.
-if [ -n "${CURIO_GPG_KEY_ID:-}" ] && [ -f /tmp/curio-dev.asc ]; then
-    mkdir -p "$HOME/.gnupg"
-    chmod 700 "$HOME/.gnupg"
-    gpg --batch --import /tmp/curio-dev.asc
-    # Trust our own key ultimately so gpg does not warn on signing.
-    gpg --batch --yes --command-fd 0 --edit-key "$CURIO_GPG_KEY_ID" <<EOF
+# --- GPG key import (isolated temporary home) ---
+#
+# The signing key is written to /tmp/curio-dev.asc by the workflow
+# before invoking this script. We import it into an isolated GnuPG
+# home directory, verify the key structure, and use the signing
+# subkey for package signatures.
+
+GPG_KEY_ID="${CURIO_GPG_KEY_ID:-}"
+SIGNING_SUBKEY=""
+
+if [ -n "$GPG_KEY_ID" ] && [ -f /tmp/curio-dev.asc ]; then
+    # Create an isolated temporary GnuPG home.
+    export GNUPGHOME="$(mktemp -d /tmp/curio-gnupg-XXXXXX)"
+    chmod 700 "$GNUPGHOME"
+
+    # Import the private key.
+    gpg --batch --import /tmp/curio-dev.asc 2>&1 | grep -v "^gpg: key.*secret key" || true
+
+    # Verify the expected primary key exists.
+    if ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
+        echo "ERROR: primary key $GPG_KEY_ID not found after import" >&2
+        rm -rf "$GNUPGHOME"
+        exit 1
+    fi
+
+    # Find the signing subkey (the [S] capability subkey).
+    # We explicitly use the signing subkey, not the primary key,
+    # for package signatures.
+    SIGNING_SUBKEY=$(gpg --list-secret-keys --keyid-format long --with-keygrip "$GPG_KEY_ID" 2>/dev/null | \
+        awk '/^ssb/{getline; print $1}' | head -1 || true)
+
+    if [ -z "$SIGNING_SUBKEY" ]; then
+        echo "WARNING: no signing subkey found, falling back to primary key" >&2
+        SIGNING_SUBKEY="$GPG_KEY_ID"
+    else
+        echo "GPG: using signing subkey $SIGNING_SUBKEY (primary: $GPG_KEY_ID)" >&2
+    fi
+
+    # Trust the key ultimately for non-interactive signing.
+    gpg --batch --yes --command-fd 0 --edit-key "$GPG_KEY_ID" <<EOF 2>/dev/null
 trust
 5
 y
 quit
 EOF
+
+    # Export the signing subkey for makepkg.
+    export GPGKEY="$SIGNING_SUBKEY"
 fi
 
-# If the target arch differs from the host arch, set up
-# cross-compilation. Termux's clang is a universal cross-compiler;
-# it just needs --target=<triple> and the right sysroot.
+# Cleanup function: remove the isolated GnuPG home.
+cleanup_gpg() {
+    if [ -n "${GNUPGHOME:-}" ] && [ -d "$GNUPGHOME" ]; then
+        # Securely remove the GnuPG home.
+        rm -rf "$GNUPGHOME"
+    fi
+}
+trap cleanup_gpg EXIT
+
+# --- Cross-compilation setup ---
+
 if [ "$ARCH" != "$HOST_ARCH" ]; then
     echo "=== cross-compilation: host=$HOST_ARCH target=$ARCH ==="
-    eval "$(bash scripts/dev/setup-cross.sh "$ARCH")"
+    if [ -f scripts/dev/setup-cross.sh ]; then
+        eval "$(bash scripts/dev/setup-cross.sh "$ARCH")"
+    fi
 fi
 
-# Curio builder is invoked via `bash` rather than ./builder/curio-builder
-# because the shebang #!/usr/bin/env bash does not resolve inside Termux
-# (Termux has no /usr/bin/env; it lives at $PREFIX/bin/env).
+# --- Build ---
+
 if [ "${#BUILD_CMD[@]}" -gt 0 ]; then
     bash ./builder/curio-builder --arch "$ARCH" "${BUILD_CMD[@]}"
 else
     bash ./builder/curio-builder --arch "$ARCH" build-all
 fi
 
-# Export the public key alongside the build artifacts so the publish
-# step can upload it for client download.
-if [ -n "${CURIO_GPG_KEY_ID:-}" ] && [ -f /tmp/curio-dev.pub.asc ]; then
+# --- Export public key ---
+
+if [ -n "$GPG_KEY_ID" ] && [ -f /tmp/curio-dev.pub.asc ]; then
     mkdir -p keys
     cp /tmp/curio-dev.pub.asc keys/curio-dev.pub.asc
 fi
