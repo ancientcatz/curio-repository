@@ -2,11 +2,12 @@
 # Curio repository installation script.
 #
 # Sets up the Curio pacman repository on a Termux system by:
-#   1. Verifying the Termux environment
+#   1. Verifying the Termux environment and required tools
 #   2. Asking for user confirmation
 #   3. Adding the repository to pacman.conf
 #   4. Downloading and verifying the curio-keyring package
-#   5. Installing the keyring
+#   5. Installing the keyring (which adds the GPG key via its
+#      .install hook — the script itself does not call pacman-key)
 #   6. Synchronizing package databases
 #   7. Cleaning up temporary files
 #
@@ -27,6 +28,13 @@ KEYRING_VER="20261205"
 KEYRING_REL="0"
 GPG_KEY_ID="16644DAA03DD07BC"
 
+# SigLevel for the repository entry in pacman.conf.
+#   DatabaseRequired: the repository database must be signed.
+#   PackageOptional:  individual package signatures are optional.
+# The database is signed during the publish step; clients verify it
+# against the key installed by the keyring package.
+SIGLEVEL="DatabaseRequired PackageOptional"
+
 # --- Helpers ---------------------------------------------------------
 
 msg()  { printf '==> %s\n' "$*"; }
@@ -40,6 +48,7 @@ cleanup() {
               "$TMPDIR"/curio-keyring-*.pkg.tar.*.sig \
               "$TMPDIR"/curio-dev.pub.asc 2>/dev/null || true
     fi
+    rm -rf "${DOWNLOAD_DIR:-}/.gnupg-curio" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -58,17 +67,21 @@ if [ ! -f "$PREFIX/etc/pacman.conf" ]; then
     die "Environment verification failed."
 fi
 
-if ! command -v pacman >/dev/null 2>&1; then
-    die "pacman not found on PATH. Install pacman first: pkg install pacman"
-fi
-
-if ! command -v pacman-key >/dev/null 2>&1; then
-    die "pacman-key not found on PATH. Install pacman first: pkg install pacman"
-fi
-
-if ! command -v gpg >/dev/null 2>&1; then
-    die "gpg not found on PATH. Install gnupg first: pkg install gnupg"
-fi
+# Check required tools. Each is used by this script or by the
+# keyring package's .install hook.
+#
+# pacman      — installs the keyring package and syncs databases
+# pacman-key  — called by curio-keyring's .install hook to add and
+#               locally sign the GPG key (not called by this script)
+# gpg         — verifies the downloaded package signature before
+#               installation (pacman cannot verify it because the
+#               key is not in its keyring yet)
+# curl        — downloads the keyring package, signature, and pubkey
+for cmd in pacman pacman-key gpg curl; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        die "$cmd not found on PATH. Install it with: pkg install pacman gnupg curl"
+    fi
+done
 
 ARCH="$(uname -m)"
 case "$ARCH" in
@@ -82,7 +95,8 @@ msg2 "Termux environment confirmed (PREFIX=$PREFIX, ARCH=$ARCH)"
 
 msg "This script will:"
 msg2 "  - Add the [$REPO_NAME] repository to pacman.conf"
-msg2 "  - Download and install the $KEYRING_PKG package"
+msg2 "  - Download and verify the $KEYRING_PKG package"
+msg2 "  - Install the keyring (adds GPG key $GPG_KEY_ID to pacman keyring)"
 msg2 "  - Synchronize package databases"
 printf 'Proceed? [Y/n] '
 read -r ANSWER
@@ -102,7 +116,7 @@ else
     {
         printf '\n[%s]\n' "$REPO_NAME"
         printf 'Server = %s/$repo/$arch\n' "$REPO_URL"
-        printf 'SigLevel = Required DatabaseOptional\n'
+        printf 'SigLevel = %s\n' "$SIGLEVEL"
     } >> "$CONF"
     msg2 "Repository added."
 fi
@@ -135,6 +149,11 @@ if ! curl -fsSL -o "$DOWNLOAD_DIR/curio-dev.pub.asc" "$PUBKEY_URL"; then
 fi
 
 # --- Step 5: Verify authenticity ------------------------------------
+#
+# pacman -U does not verify signatures for locally-installed
+# packages, and the Curio key is not yet in pacman's keyring.
+# We verify the package with gpg directly, using the downloaded
+# public key, before handing it to pacman.
 
 msg "Verifying package authenticity..."
 
@@ -147,7 +166,7 @@ if ! gpg --batch --import "$DOWNLOAD_DIR/curio-dev.pub.asc" 2>/dev/null; then
     die "Failed to import the Curio public key"
 fi
 
-# Trust the key ultimately for verification.
+# Trust the key ultimately so gpg --verify does not warn.
 gpg --batch --yes --command-fd 0 --edit-key "$GPG_KEY_ID" <<EOF 2>/dev/null
 trust
 5
@@ -167,12 +186,17 @@ msg2 "Signature verified successfully."
 rm -rf "$GNUPGHOME" 2>/dev/null || true
 
 # --- Step 6: Install keyring ----------------------------------------
+#
+# pacman -U installs the package. The package's .install hook
+# (curio-keyring.install) runs pacman-key --add and
+# pacman-key --lsign-key to add the GPG key to pacman's keyring.
+# This script does not call pacman-key directly.
 
 msg "Installing $KEYRING_PKG..."
 if ! pacman -U --noconfirm --overwrite '*' "$DOWNLOAD_DIR/$PKG_FILE"; then
     die "Failed to install $KEYRING_PKG"
 fi
-msg2 "Keyring installed."
+msg2 "Keyring installed. GPG key $GPG_KEY_ID added to pacman keyring."
 
 # --- Step 7: Synchronize databases ----------------------------------
 
@@ -189,7 +213,8 @@ msg2 "Databases synchronized."
 msg "Curio repository setup complete."
 msg2 "Repository: [$REPO_NAME]"
 msg2 "Server:     $REPO_URL/\$repo/\$arch"
-msg2 "Keyring:    $KEYRING_PKG ($GPG_KEY_ID)"
+msg2 "SigLevel:   $SIGLEVEL"
+msg2 "Keyring:    $KEYRING_PKG (key $GPG_KEY_ID)"
 printf '\nYou can now install packages with:\n'
 printf '  pacman -S <package-name>\n\n'
 exit 0

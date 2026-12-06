@@ -38,14 +38,14 @@ Add this to `$PREFIX/etc/pacman.conf` (Termux) or `/etc/pacman.conf`
 (host Arch):
 
 ```ini
-[curio]
+[curio-alpha]
 Server = https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/$repo/$arch
-SigLevel = Required DatabaseOptional
+SigLevel = DatabaseRequired PackageOptional
 ```
 
-`SigLevel = Required DatabaseOptional` requires signed packages but
-allows an unsigned database (the database is also signed; the
-optional setting lets pacman fall back if the `.sig` is missing).
+`SigLevel = DatabaseRequired PackageOptional` requires a signed
+repository database (verified against the key installed by
+`curio-keyring`) but does not require individual package signatures.
 
 Then:
 

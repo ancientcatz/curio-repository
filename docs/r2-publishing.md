@@ -38,18 +38,18 @@ pacman-key --lsign-key 16644DAA03DD07BC
 Add to `pacman.conf`:
 
 ```ini
-[curio]
+[curio-alpha]
 Server = https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/$repo/$arch
-SigLevel = Required DatabaseOptional
+SigLevel = DatabaseRequired PackageOptional
 ```
 
-`$repo` is substituted with the section name (`curio`). `$arch` is
-substituted with the `Architecture` value from `[options]`.
+`$repo` is substituted with the section name (`curio-alpha`). `$arch`
+is substituted with the `Architecture` value from `[options]`.
 
-`SigLevel = Required DatabaseOptional` requires signed packages but
-tolerates a missing `.sig` on the database. The database IS signed;
-the option is a safety net so a transiently missing `.sig` does not
-lock clients out of the repo.
+`SigLevel = DatabaseRequired PackageOptional` requires a signed
+repository database but does not require individual package
+signatures. The database is signed during the publish step; clients
+verify it against the key installed by `curio-keyring`.
 
 ## GitHub Actions configuration
 

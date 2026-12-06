@@ -29,11 +29,18 @@ pacman -Syu --noconfirm --overwrite "*" bsdtar xz-utils
 # Import the repo public key into the pacman keyring if signing is
 # enabled. The workflow writes /tmp/curio-dev.pub.asc from the
 # CURIO_GPG_PUBKEY secret before invoking this script.
+#
+# SigLevel in the test container:
+#   PackageRequired  — packages are signed (makepkg --sign ran in build)
+#   DatabaseOptional — database is NOT signed here (signing happens in
+#                      the publish step where the private key is available)
+# The client-facing SigLevel (DatabaseRequired PackageOptional) is
+# different: clients get a signed database from R2.
 SIGLEVEL="Optional"
 if [ -n "${CURIO_GPG_KEY_ID:-}" ] && [ -f /tmp/curio-dev.pub.asc ]; then
     pacman-key --add /tmp/curio-dev.pub.asc
     pacman-key --lsign-key "$CURIO_GPG_KEY_ID"
-    SIGLEVEL="Required DatabaseOptional"
+    SIGLEVEL="PackageRequired DatabaseOptional"
 fi
 
 # 1. Generate repository metadata for the target arch.
