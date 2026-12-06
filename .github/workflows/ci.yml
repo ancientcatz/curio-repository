@@ -68,7 +68,14 @@ jobs:
       - name: Determine repo name from branch
         id: repo
         run: |
-          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+          # For PRs, use the target branch. For pushes/dispatches, use
+          # the current branch.
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            TARGET="${{ github.base_ref }}"
+          else
+            TARGET="${{ github.ref_name }}"
+          fi
+          if [ "$TARGET" = "main" ]; then
             echo "name=curio" >> "$GITHUB_OUTPUT"
           else
             echo "name=curio-alpha" >> "$GITHUB_OUTPUT"
@@ -91,7 +98,6 @@ jobs:
           bash scripts/dev/lint.sh
 
       - name: Check for duplicate packages in our repos
-        if: steps.publish-check.outputs.should == 'true'
         env:
           CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
         run: |
@@ -413,3 +419,69 @@ jobs:
           if [ -n "$CURIO_GPG_KEY_ID" ]; then
             curl -fsSL -o /dev/null "$PUBLIC_BASE/curio-dev.pub.asc"
           fi
+
+  deploy-pages:
+    needs: [lint, publish]
+    if: needs.lint.outputs.should-publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Install nvchecker
+        run: pip install nvchecker
+
+      - name: Generate index pages
+        env:
+          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+          INSTALL_URL: ${{ vars.CURIO_PAGES_URL || 'https://github.com/cestrenium/curio/raw/refs/heads/alpha/scripts/install.sh' }}
+        run: |
+          cd index-page
+          go build -o curio-index .
+          REPO_NAME="${{ needs.lint.outputs.repo-name }}"
+
+          # Generate the index page for the published repo.
+          ./curio-index \
+            -repo "$REPO_NAME" \
+            -arch x86_64 \
+            -r2-url "$R2_PUBLIC_URL" \
+            -pkgs-dir ../packages \
+            -install-url "$INSTALL_URL" \
+            -o "../pages/$REPO_NAME/index.html"
+
+          # If the other repo exists on R2, generate its index too.
+          OTHER_REPO=""
+          if [ "$REPO_NAME" = "curio-alpha" ]; then
+            OTHER_REPO="curio"
+          elif [ "$REPO_NAME" = "curio" ]; then
+            OTHER_REPO="curio-alpha"
+          fi
+          if [ -n "$OTHER_REPO" ]; then
+            HTTP=$(curl -sS -o /dev/null -w '%{http_code}' \
+              "$R2_PUBLIC_URL/$OTHER_REPO/x86_64/$OTHER_REPO.db.tar.gz" || true)
+            if [ "$HTTP" = "200" ]; then
+              ./curio-index \
+                -repo "$OTHER_REPO" \
+                -arch x86_64 \
+                -r2-url "$R2_PUBLIC_URL" \
+                -pkgs-dir ../packages \
+                -install-url "$INSTALL_URL" \
+                -o "../pages/$OTHER_REPO/index.html"
+            fi
+          fi
+
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+        run: |
+          npx wrangler pages deploy pages \
+            --project-name curio \
+            --branch main
