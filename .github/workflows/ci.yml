@@ -7,39 +7,28 @@ name: ci
 #   pull_request  when packages/** changes
 #   workflow_dispatch  with optional `packages` input for manual rebuilds
 #
+# Only packages whose files changed are built and published. Builder,
+# config, and script changes do NOT trigger builds.
+#
 # Jobs:
-#   lint     validate PKGBUILDs + duplicate check against our own repos
-#   build    matrix (aarch64, x86_64) inside the curio-builder image
-#   test     integration test per arch (pacman sync/search/install)
-#   publish  upload to R2, conditional on push to alpha or main
-#
-# Branch-based repo routing:
-#   alpha branch  -> curio-alpha repo on R2
-#   main branch   -> curio repo on R2
-#
-# PR builds never publish. Manual dispatch bumps pkgrel, commits,
-# builds, and publishes to the branch's repo.
+#   lint          validate changed PKGBUILDs + duplicate check
+#   build         matrix (aarch64, x86_64) — only changed packages
+#   test          integration test per arch
+#   publish       upload to R2 (conditional)
+#   deploy-pages  generate index page and deploy to Cloudflare Pages
 
 on:
   push:
     branches: [alpha, main]
     paths:
       - 'packages/**'
-      - 'builder/**'
-      - 'config/**'
-      - 'scripts/dev/**'
-      - '.github/workflows/ci.yml'
   pull_request:
     paths:
       - 'packages/**'
-      - 'builder/**'
-      - 'config/**'
-      - 'scripts/dev/**'
-      - '.github/workflows/ci.yml'
   workflow_dispatch:
     inputs:
       packages:
-        description: 'Space-separated package names to rebuild (bumps pkgrel). Empty: build all.'
+        description: 'Space-separated package names to rebuild (bumps pkgrel). Empty: build all changed.'
         required: false
         type: string
 
@@ -50,8 +39,6 @@ permissions:
 env:
   BUILDER_IMAGE: ghcr.io/cestrenium/curio-builder:latest
 
-# Cancel in-progress PR runs when a new push arrives. Push and
-# dispatch runs are never cancelled.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -62,14 +49,15 @@ jobs:
     outputs:
       repo-name: ${{ steps.repo.outputs.name }}
       should-publish: ${{ steps.publish-check.outputs.should }}
+      changed-packages: ${{ steps.changed.outputs.packages }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Determine repo name from branch
         id: repo
         run: |
-          # For PRs, use the target branch. For pushes/dispatches, use
-          # the current branch.
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             TARGET="${{ github.base_ref }}"
           else
@@ -93,17 +81,59 @@ jobs:
             echo "should=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Validate PKGBUILDs
+      - name: Detect changed packages
+        id: changed
         run: |
-          bash scripts/dev/lint.sh
+          # For workflow_dispatch with explicit package input, use that.
+          PKG_INPUT="${{ inputs.packages || '' }}"
+          if [ -n "$PKG_INPUT" ]; then
+            echo "packages=$PKG_INPUT" >> "$GITHUB_OUTPUT"
+            echo "Changed packages (manual): $PKG_INPUT"
+            exit 0
+          fi
+
+          # For push events, find packages whose files changed.
+          if [ "${{ github.event_name }}" = "push" ]; then
+            BEFORE="${{ github.event.before }}"
+            AFTER="${{ github.event.after }}"
+            # Handle the initial commit or force push.
+            if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              CHANGED_FILES=$(git ls-files 'packages/*')
+            else
+              CHANGED_FILES=$(git diff --name-only "$BEFORE".."$AFTER" -- packages/ 2>/dev/null || true)
+            fi
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- packages/ 2>/dev/null || true)
+          else
+            # workflow_dispatch without package input: build all.
+            CHANGED_FILES=$(git ls-files 'packages/*')
+          fi
+
+          # Extract unique package names from changed file paths.
+          PKGS=$(echo "$CHANGED_FILES" | sed -n 's|^packages/\([^/]*\)/.*|\1|p' | sort -u | tr '\n' ' ' | sed 's/ $//')
+
+          if [ -z "$PKGS" ]; then
+            echo "packages=" >> "$GITHUB_OUTPUT"
+            echo "No packages changed."
+          else
+            echo "packages=$PKGS" >> "$GITHUB_OUTPUT"
+            echo "Changed packages: $PKGS"
+          fi
+
+      - name: Validate changed PKGBUILDs
+        if: steps.changed.outputs.packages != ''
+        run: |
+          bash scripts/dev/lint.sh --packages "${{ steps.changed.outputs.packages }}"
 
       - name: Check for duplicate packages in our repos
+        if: steps.changed.outputs.packages != ''
         env:
           CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
         run: |
           bash scripts/dev/lint.sh --check-duplicates \
             "${{ steps.repo.outputs.name }}" \
-            aarch64 x86_64
+            aarch64 x86_64 \
+            --packages "${{ steps.changed.outputs.packages }}"
 
       - name: Bump pkgrel for manually requested packages
         if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
@@ -123,6 +153,7 @@ jobs:
 
   build:
     needs: lint
+    if: needs.lint.outputs.changed-packages != ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -138,8 +169,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # For workflow_dispatch with pkgrel bumps, checkout the
-          # latest commit (which includes the bump).
           ref: ${{ github.ref }}
 
       - name: Log in to GHCR
@@ -165,33 +194,15 @@ jobs:
             sudo chown 1000:1000 /tmp/curio-dev.pub.asc
           fi
 
-      - name: Build in curio-builder image
+      - name: Build changed packages in curio-builder image
         env:
           CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
         run: |
           set -euxo pipefail
           sudo chown -R 1000:1000 "$PWD"
 
-          # For workflow_dispatch with specific packages, build only
-          # those. Otherwise build all.
-          PKG_INPUT="${{ inputs.packages || '' }}"
-          if [ -n "$PKG_INPUT" ]; then
-            BUILD_ARGS=()
-            for pkg in $PKG_INPUT; do
-              BUILD_ARGS+=("build" "$pkg")
-            done
-            # Build each package individually.
-            for pkg in $PKG_INPUT; do
-              docker run --rm \
-                --platform "${{ matrix.platform }}" \
-                -v "$PWD:/work" \
-                -v /tmp:/tmp \
-                -w /work \
-                -e CURIO_GPG_KEY_ID \
-                "$BUILDER_IMAGE" \
-                bash scripts/dev/build-in-container.sh "${{ matrix.arch }}" build "$pkg"
-            done
-          else
+          CHANGED_PKGS="${{ needs.lint.outputs.changed-packages }}"
+          for pkg in $CHANGED_PKGS; do
             docker run --rm \
               --platform "${{ matrix.platform }}" \
               -v "$PWD:/work" \
@@ -199,8 +210,8 @@ jobs:
               -w /work \
               -e CURIO_GPG_KEY_ID \
               "$BUILDER_IMAGE" \
-              bash scripts/dev/build-in-container.sh "${{ matrix.arch }}" build-all
-          fi
+              bash scripts/dev/build-in-container.sh "${{ matrix.arch }}" build "$pkg"
+          done
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
 
@@ -447,7 +458,6 @@ jobs:
           go build -o curio-index .
           REPO_NAME="${{ needs.lint.outputs.repo-name }}"
 
-          # Generate the index page for the published repo.
           ./curio-index \
             -repo "$REPO_NAME" \
             -arch x86_64 \
@@ -456,7 +466,6 @@ jobs:
             -install-url "$INSTALL_URL" \
             -o "../pages/$REPO_NAME/index.html"
 
-          # If the other repo exists on R2, generate its index too.
           OTHER_REPO=""
           if [ "$REPO_NAME" = "curio-alpha" ]; then
             OTHER_REPO="curio"
