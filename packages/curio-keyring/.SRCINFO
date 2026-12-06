@@ -1,0 +1,12 @@
+pkgbase = curio-keyring
+	pkgdesc = Curio repository keyring (GPG public key for package signing)
+	pkgver = 20261205
+	pkgrel = 0
+	url = https://github.com/cestrenium/curio
+	arch = any
+	license = 0BSD
+	install = curio-keyring.install
+	source = curio-dev.pub.asc
+	sha256sums = 00b123c7ace46eef3ba1ab91ff2632215f56e604edd1e3e108aa868f35f99417
+
+pkgname = curio-keyring

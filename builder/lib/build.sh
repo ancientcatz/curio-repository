@@ -46,7 +46,15 @@ build_one() {
     msg "building $name for $arch"
 
     # Configure makepkg environment. CARCH must match the target arch
-    # so makepkg picks the right package filename suffix.
+    # so makepkg picks the right package filename suffix. For packages
+    # whose arch array is 'any', set CARCH=any so the filename uses
+    # the -any suffix (the package is architecture-independent).
+    local build_arch="$arch"
+    local arch_field
+    arch_field="$(pkgbuild_source "$pkgdir" | awk -F= '/^arch=/{print $2}')"
+    if echo "$arch_field" | grep -qw 'any'; then
+        build_arch="any"
+    fi
     local env_prefix
     env_prefix=(
         "PKGDEST=$CURIO_PKGDEST"
@@ -54,7 +62,7 @@ build_one() {
         "BUILDDIR=$CURIO_BUILDDIR"
         "PACKAGER=$CURIO_PACKAGER"
         "PKGEXT=$CURIO_PKGEXT"
-        "CARCH=$arch"
+        "CARCH=$build_arch"
     )
 
     # Per-arch makepkg overrides, if any.
@@ -95,12 +103,12 @@ build_one() {
         return "$rc"
     fi
 
-    # Collect the produced package files. Filter by arch so cross-arch
-    # builds do not pick up stale files.
+    # Collect the produced package files. For arch-specific packages,
+    # filter by the target arch. For 'any' packages, look for -any.
     local produced=0 f
     shopt -s nullglob
-    for f in "$CURIO_PKGDEST"/*-"$arch"$CURIO_PKGEXT \
-             "$CURIO_PKGDEST"/*-"$arch"$CURIO_PKGEXT.sig; do
+    for f in "$CURIO_PKGDEST"/*-"$build_arch"$CURIO_PKGEXT \
+             "$CURIO_PKGDEST"/*-"$build_arch"$CURIO_PKGEXT.sig; do
         msg2 "produced: $(basename "$f")"
         produced=$((produced + 1))
     done

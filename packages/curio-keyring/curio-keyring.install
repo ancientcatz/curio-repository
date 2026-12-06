@@ -1,0 +1,31 @@
+_prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+_keyfile="$_prefix/share/pacman/keyrings/curio-dev.pub.asc"
+_keyid=16644DAA03DD07BC
+
+post_install() {
+    if [ ! -f "$_keyfile" ]; then
+        echo "curio-keyring: key file not found at $_keyfile" >&2
+        return 1
+    fi
+    echo "curio-keyring: adding key $_keyid to pacman keyring..."
+    pacman-key --add "$_keyfile" || {
+        echo "curio-keyring: pacman-key --add failed" >&2
+        return 1
+    }
+    echo "curio-keyring: locally signing key $_keyid..."
+    pacman-key --lsign-key "$_keyid" || {
+        echo "curio-keyring: pacman-key --lsign-key failed" >&2
+        return 1
+    }
+    echo "curio-keyring: key $_keyid installed and trusted."
+}
+
+post_upgrade() {
+    post_install "$@"
+}
+
+post_remove() {
+    echo "curio-keyring: removing key $_keyid from pacman keyring..."
+    pacman-key --delete "$_keyid" 2>/dev/null || true
+    echo "curio-keyring: key removed."
+}

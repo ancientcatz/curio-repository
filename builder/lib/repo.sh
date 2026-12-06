@@ -18,37 +18,40 @@ CURIO_REPO_SH=1
 # Stage built packages for $arch into $CURIO_REPODEST/$arch/.
 # Hardlink if on the same filesystem, copy otherwise. Also stages any
 # .sig files produced by makepkg --sign so repo-add can embed them.
+# Packages built with arch=('any') are staged in every configured
+# arch directory so pacman clients on any arch can find them.
 repo_stage() {
     local arch="$1" dest f count=0
     dest="$CURIO_REPODEST/$arch"
     curio_mkdir "$dest"
 
     shopt -s nullglob
-    # Stage package archives first.
+    # Stage package archives for this arch.
     for f in "$CURIO_PKGDEST"/*-"$arch"$CURIO_PKGEXT; do
         local base
         base="$(basename "$f")"
-        if [ -e "$dest/$base" ]; then
-            rm -f "$dest/$base"
-        fi
-        # Hardlink if possible; fall back to copy.
-        if ln "$f" "$dest/$base" 2>/dev/null; then
-            :
-        else
-            cp -f "$f" "$dest/$base"
-        fi
+        rm -f "$dest/$base"
+        if ln "$f" "$dest/$base" 2>/dev/null; then :
+        else cp -f "$f" "$dest/$base"; fi
         count=$((count + 1))
     done
-    # Stage any matching .sig files.
-    for f in "$CURIO_PKGDEST"/*-"$arch"$CURIO_PKGEXT.sig; do
+    # Stage 'any' arch packages into this arch directory too.
+    for f in "$CURIO_PKGDEST"/*-any$CURIO_PKGEXT; do
         local base
         base="$(basename "$f")"
         rm -f "$dest/$base"
-        if ln "$f" "$dest/$base" 2>/dev/null; then
-            :
-        else
-            cp -f "$f" "$dest/$base"
-        fi
+        if ln "$f" "$dest/$base" 2>/dev/null; then :
+        else cp -f "$f" "$dest/$base"; fi
+        count=$((count + 1))
+    done
+    # Stage matching .sig files (both arch-specific and 'any').
+    for f in "$CURIO_PKGDEST"/*-"$arch"$CURIO_PKGEXT.sig \
+             "$CURIO_PKGDEST"/*-any$CURIO_PKGEXT.sig; do
+        local base
+        base="$(basename "$f")"
+        rm -f "$dest/$base"
+        if ln "$f" "$dest/$base" 2>/dev/null; then :
+        else cp -f "$f" "$dest/$base"; fi
     done
     shopt -u nullglob
     msg2 "staged $count package(s) for $arch"
