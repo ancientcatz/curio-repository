@@ -4,12 +4,12 @@
 # Sets up the Curio pacman repository on a Termux system by:
 #   1. Verifying the Termux environment and required tools
 #   2. Asking for user confirmation
-#   3. Adding the repository to pacman.conf
-#   4. Downloading and verifying the curio-keyring package
-#   5. Installing the keyring (which adds the GPG key via its
-#      .install hook — the script itself does not call pacman-key)
-#   6. Synchronizing package databases
-#   7. Cleaning up temporary files
+#   3. Detecting which Curio repositories are available on R2
+#   4. Adding each available repository to pacman.conf
+#   5. Downloading and verifying the curio-keyring package
+#   6. Installing the keyring
+#   7. Synchronizing package databases
+#   8. Cleaning up temporary files
 #
 # Usage:
 #   curl -fsSL <url>/install.sh | sh
@@ -21,19 +21,15 @@ set -eu
 
 # --- Configuration ---------------------------------------------------
 
-REPO_NAME="curio-alpha"
-REPO_URL="https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev"
+R2_URL="https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev"
 KEYRING_PKG="curio-keyring"
 KEYRING_VER="20261205"
 KEYRING_REL="0"
 GPG_KEY_ID="16644DAA03DD07BC"
 
-# SigLevel for the repository entry in pacman.conf.
-#   DatabaseRequired: the repository database must be signed.
-#   PackageOptional:  individual package signatures are optional.
-# The database is signed during the publish step; clients verify it
-# against the key installed by the keyring package.
-SIGLEVEL="DatabaseRequired PackageOptional"
+# Repositories to probe. Each entry is "repo_name:db_filename".
+# The db filename is what pacman fetches from the Server URL.
+REPOS="curio:curio curio-alpha:curio-alpha"
 
 # --- Helpers ---------------------------------------------------------
 
@@ -43,11 +39,9 @@ err()  { printf '==> ERROR: %s\n' "$*" >&2; }
 die()  { err "$*"; exit 1; }
 
 cleanup() {
-    if [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]; then
-        rm -f "$TMPDIR"/curio-keyring-*.pkg.tar.* \
-              "$TMPDIR"/curio-keyring-*.pkg.tar.*.sig \
-              "$TMPDIR"/curio-dev.pub.asc 2>/dev/null || true
-    fi
+    rm -f "${DOWNLOAD_DIR:-}/curio-keyring-"*.pkg.tar.* \
+          "${DOWNLOAD_DIR:-}/curio-keyring-"*.pkg.tar.*.sig \
+          "${DOWNLOAD_DIR:-}/curio-dev.pub.asc" 2>/dev/null || true
     rm -rf "${DOWNLOAD_DIR:-}/.gnupg-curio" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -67,16 +61,6 @@ if [ ! -f "$PREFIX/etc/pacman.conf" ]; then
     die "Environment verification failed."
 fi
 
-# Check required tools. Each is used by this script or by the
-# keyring package's .install hook.
-#
-# pacman      — installs the keyring package and syncs databases
-# pacman-key  — called by curio-keyring's .install hook to add and
-#               locally sign the GPG key (not called by this script)
-# gpg         — verifies the downloaded package signature before
-#               installation (pacman cannot verify it because the
-#               key is not in its keyring yet)
-# curl        — downloads the keyring package, signature, and pubkey
 for cmd in pacman pacman-key gpg curl; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         die "$cmd not found on PATH. Install it with: pkg install pacman gnupg curl"
@@ -94,9 +78,10 @@ msg2 "Termux environment confirmed (PREFIX=$PREFIX, ARCH=$ARCH)"
 # --- Step 2: Request confirmation -----------------------------------
 
 msg "This script will:"
-msg2 "  - Add the [$REPO_NAME] repository to pacman.conf"
+msg2 "  - Detect available Curio repositories"
+msg2 "  - Add them to pacman.conf"
 msg2 "  - Download and verify the $KEYRING_PKG package"
-msg2 "  - Install the keyring (adds GPG key $GPG_KEY_ID to pacman keyring)"
+msg2 "  - Install the keyring (adds GPG key $GPG_KEY_ID)"
 msg2 "  - Synchronize package databases"
 printf 'Proceed? [Y/n] '
 read -r ANSWER
@@ -105,33 +90,65 @@ case "$ANSWER" in
     *) die "Aborted by user." ;;
 esac
 
-# --- Step 3: Configure repository -----------------------------------
-
-CONF="$PREFIX/etc/pacman.conf"
-
-if grep -q "^\[$REPO_NAME\]" "$CONF"; then
-    msg "Repository [$REPO_NAME] already exists in pacman.conf"
-else
-    msg "Adding repository [$REPO_NAME] to pacman.conf..."
-    {
-        printf '\n[%s]\n' "$REPO_NAME"
-        printf 'Server = %s/$repo/$arch\n' "$REPO_URL"
-        printf 'SigLevel = %s\n' "$SIGLEVEL"
-    } >> "$CONF"
-    msg2 "Repository added."
-fi
-
-# --- Step 4: Download keyring package -------------------------------
-
-PKG_FILE="${KEYRING_PKG}-${KEYRING_VER}-${KEYRING_REL}-any.pkg.tar.xz"
-PKG_URL="${REPO_URL}/${REPO_NAME}/${ARCH}/${PKG_FILE}"
-SIG_URL="${PKG_URL}.sig"
-PUBKEY_URL="${REPO_URL}/${REPO_NAME}/curio-dev.pub.asc"
+# --- Step 3: Detect available repositories --------------------------
 
 DOWNLOAD_DIR="${TMPDIR:-$PREFIX/tmp}"
 mkdir -p "$DOWNLOAD_DIR"
 
-msg "Downloading $KEYRING_PKG package..."
+CONF="$PREFIX/etc/pacman.conf"
+AVAILABLE_REPOS=""
+
+msg "Detecting available repositories..."
+
+for entry in $REPOS; do
+    repo_name="${entry%%:*}"
+    db_name="${entry##*:}"
+    db_url="$R2_URL/$repo_name/$ARCH/$db_name.db.tar.gz"
+    http_code=$(curl -sS -o /dev/null -w '%{http_code}' "$db_url" || true)
+    if [ "$http_code" = "200" ]; then
+        msg2 "Found: [$repo_name] ($db_url)"
+        AVAILABLE_REPOS="$AVAILABLE_REPOS $repo_name"
+    else
+        msg2 "Not found: [$repo_name] (HTTP $http_code)"
+    fi
+done
+
+if [ -z "$AVAILABLE_REPOS" ]; then
+    die "No Curio repositories are available for arch=$ARCH"
+fi
+
+# --- Step 4: Configure repositories in pacman.conf ------------------
+#
+# SigLevel is not specified per-repo; pacman.conf already has a
+# default SigLevel in [options] that applies to all repositories.
+
+for repo_name in $AVAILABLE_REPOS; do
+    if grep -q "^\[$repo_name\]" "$CONF"; then
+        msg "Repository [$repo_name] already exists in pacman.conf"
+    else
+        msg "Adding repository [$repo_name] to pacman.conf..."
+        {
+            printf '\n[%s]\n' "$repo_name"
+            printf 'Server = %s/$repo/$arch\n' "$R2_URL"
+        } >> "$CONF"
+        msg2 "Repository added."
+    fi
+done
+
+# --- Step 5: Download keyring package -------------------------------
+#
+# The keyring package is arch=('any') so it is published to every
+# arch directory. Download from the first available repo.
+
+FIRST_REPO="${AVAILABLE_REPOS# }"
+FIRST_REPO="${FIRST_REPO%% *}"
+
+PKG_FILE="${KEYRING_PKG}-${KEYRING_VER}-${KEYRING_REL}-any.pkg.tar.xz"
+PKG_URL="$R2_URL/$FIRST_REPO/$ARCH/$PKG_FILE"
+SIG_URL="$PKG_URL.sig"
+PUBKEY_URL="$R2_URL/$FIRST_REPO/curio-dev.pub.asc"
+
+msg "Downloading $KEYRING_PKG package from [$FIRST_REPO]..."
 msg2 "$PKG_URL"
 
 if ! curl -fsSL -o "$DOWNLOAD_DIR/$PKG_FILE" "$PKG_URL"; then
@@ -148,12 +165,7 @@ if ! curl -fsSL -o "$DOWNLOAD_DIR/curio-dev.pub.asc" "$PUBKEY_URL"; then
     die "Failed to download public key from $PUBKEY_URL"
 fi
 
-# --- Step 5: Verify authenticity ------------------------------------
-#
-# pacman -U does not verify signatures for locally-installed
-# packages, and the Curio key is not yet in pacman's keyring.
-# We verify the package with gpg directly, using the downloaded
-# public key, before handing it to pacman.
+# --- Step 6: Verify authenticity ------------------------------------
 
 msg "Verifying package authenticity..."
 
@@ -166,7 +178,6 @@ if ! gpg --batch --import "$DOWNLOAD_DIR/curio-dev.pub.asc" 2>/dev/null; then
     die "Failed to import the Curio public key"
 fi
 
-# Trust the key ultimately so gpg --verify does not warn.
 gpg --batch --yes --command-fd 0 --edit-key "$GPG_KEY_ID" <<EOF 2>/dev/null
 trust
 5
@@ -182,15 +193,9 @@ fi
 
 msg2 "Signature verified successfully."
 
-# Clean up the temporary GPG home.
 rm -rf "$GNUPGHOME" 2>/dev/null || true
 
-# --- Step 6: Install keyring ----------------------------------------
-#
-# pacman -U installs the package. The package's .install hook
-# (curio-keyring.install) runs pacman-key --add and
-# pacman-key --lsign-key to add the GPG key to pacman's keyring.
-# This script does not call pacman-key directly.
+# --- Step 7: Install keyring ----------------------------------------
 
 msg "Installing $KEYRING_PKG..."
 if ! pacman -U --noconfirm --overwrite '*' "$DOWNLOAD_DIR/$PKG_FILE"; then
@@ -198,7 +203,7 @@ if ! pacman -U --noconfirm --overwrite '*' "$DOWNLOAD_DIR/$PKG_FILE"; then
 fi
 msg2 "Keyring installed. GPG key $GPG_KEY_ID added to pacman keyring."
 
-# --- Step 7: Synchronize databases ----------------------------------
+# --- Step 8: Synchronize databases ----------------------------------
 
 msg "Synchronizing package databases..."
 if ! pacman -Sy; then
@@ -211,10 +216,10 @@ msg2 "Databases synchronized."
 # --- Done ------------------------------------------------------------
 
 msg "Curio repository setup complete."
-msg2 "Repository: [$REPO_NAME]"
-msg2 "Server:     $REPO_URL/\$repo/\$arch"
-msg2 "SigLevel:   $SIGLEVEL"
-msg2 "Keyring:    $KEYRING_PKG (key $GPG_KEY_ID)"
+for repo_name in $AVAILABLE_REPOS; do
+    msg2 "Repository: [$repo_name] -> $R2_URL/\$repo/\$arch"
+done
+msg2 "Keyring:     $KEYRING_PKG (key $GPG_KEY_ID)"
 printf '\nYou can now install packages with:\n'
 printf '  pacman -S <package-name>\n\n'
 exit 0
