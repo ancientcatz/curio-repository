@@ -108,8 +108,9 @@ jobs:
           elif [ "${{ github.event_name }}" = "pull_request" ]; then
             CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- packages/ 2>/dev/null || true)
           else
-            # workflow_dispatch without package input: build all.
-            CHANGED_FILES=$(git ls-files 'packages/*')
+            # workflow_dispatch without package input: detect changes
+            # from the last commit (same as push).
+            CHANGED_FILES=$(git diff --name-only HEAD~1..HEAD -- packages/ 2>/dev/null || true)
           fi
 
           # Extract unique package names from changed file paths.
