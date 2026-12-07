@@ -1,14 +1,18 @@
 // Cloudflare Pages worker for the Curio repository.
 //
 // Routing:
-//   /                      → curio-alpha/index.html (rewrite)
-//   /alpha                 → curio-alpha/index.html (rewrite)
-//   /install.sh            → redirect to GitHub
-//   /curio/...             → R2 proxy (repo files)
-//   /curio-alpha/...       → R2 proxy (repo files)
+//   /                                → curio-alpha/index.html (rewrite)
+//   /alpha                           → curio-alpha/index.html (rewrite)
+//   /install.sh                      → redirect to GitHub
+//   /keyserver/pks/lookup            → HKP keyserver lookup
+//   /curio/...                       → R2 proxy (repo files)
+//   /curio-alpha/...                 → R2 proxy (repo files)
 //
-// For repo paths: static assets (index.html) are served first,
-// everything else goes to R2.
+// HKP keyserver protocol (RFC 2440):
+//   GET /keyserver/pks/lookup?op=get&search=<keyid_or_fingerprint>
+//     → Returns ASCII-armored public key from R2 keys/<fingerprint>.asc
+//   GET /keyserver/pks/lookup?op=index&search=<query>
+//     → Returns key index info from R2 keys/index.json
 
 const R2_PUBLIC_URL = 'https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev';
 const INSTALL_SCRIPT_URL = 'https://github.com/ancientcatz/curio-repository/raw/refs/heads/alpha/scripts/install.sh';
@@ -23,10 +27,139 @@ function serveAsset(env, request, path) {
   }));
 }
 
+// --- HKP keyserver implementation ----------------------------------
+
+// Normalize a search term: strip 0x prefix, strip spaces, uppercase.
+function normalizeSearch(search) {
+  if (!search) return '';
+  let s = search.trim().toUpperCase();
+  if (s.startsWith('0X')) s = s.slice(2);
+  return s.replace(/\s/g, '');
+}
+
+// Fetch the key index from R2.
+async function fetchKeyIndex() {
+  const resp = await fetch(R2_PUBLIC_URL + '/keys/index.json');
+  if (!resp.ok) return { keys: [] };
+  try {
+    return await resp.json();
+  } catch {
+    return { keys: [] };
+  }
+}
+
+// Search the index for a key matching the search term.
+// Matches on: fingerprint, keyid, subkey fingerprint, subkey keyid, uid email.
+function searchKeys(index, search) {
+  const normalized = normalizeSearch(search);
+  if (!normalized) return [];
+  return index.keys.filter(key => {
+    // Match primary key fingerprint or keyid.
+    if (key.fingerprint === normalized) return true;
+    if (key.keyid === normalized) return true;
+    if (key.fingerprint && key.fingerprint.endsWith(normalized)) return true;
+    // Match subkey fingerprints or keyids.
+    if (key.subkeys) {
+      for (const sub of key.subkeys) {
+        if (sub.fingerprint === normalized) return true;
+        if (sub.keyid === normalized) return true;
+        if (sub.fingerprint && sub.fingerprint.endsWith(normalized)) return true;
+      }
+    }
+    // Match on email (case-insensitive).
+    const lowerSearch = search.toLowerCase();
+    if (key.uids) {
+      for (const uid of key.uids) {
+        if (uid.email && uid.email.toLowerCase() === lowerSearch) return true;
+        if (uid.name && uid.name.toLowerCase().includes(lowerSearch)) return true;
+      }
+    }
+    return false;
+  });
+}
+
+// Handle HKP lookup request.
+async function handleHkpLookup(url) {
+  const op = url.searchParams.get('op') || 'get';
+  const search = url.searchParams.get('search') || '';
+
+  if (!search) {
+    return new Response('Missing search parameter', { status: 400 });
+  }
+
+  const index = await fetchKeyIndex();
+  const matches = searchKeys(index, search);
+
+  if (matches.length === 0) {
+    return new Response('No keys found', { status: 404 });
+  }
+
+  if (op === 'get') {
+    // Fetch the ASCII-armored key from R2.
+    const key = matches[0];
+    const keyUrl = R2_PUBLIC_URL + '/keys/' + key.fingerprint + '.asc';
+    const keyResp = await fetch(keyUrl);
+    if (!keyResp.ok) {
+      return new Response('Key not found in storage', { status: 404 });
+    }
+    const keyData = await keyResp.text();
+    return new Response(keyData, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pgp-keys',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+  }
+
+  if (op === 'index' || op === 'vindex') {
+    // Return key index information in HKP format.
+    const verbose = op === 'vindex';
+    let output = '';
+    for (const key of matches) {
+      const uidStr = key.uids && key.uids.length > 0
+        ? key.uids.map(u => u.email ? `${u.name} <${u.email}>` : u.name).join(',')
+        : '';
+      if (verbose) {
+        output += `pub:${key.keyid}:${key.algorithm || 'ed25519':${key.keylength || 256}:${key.created || ''}:${key.expires || ''}:${key.fingerprint}\n`;
+        if (key.subkeys) {
+          for (const sub of key.subkeys) {
+            output += `sub:${sub.keyid}:${sub.algorithm || 'ed25519'}:${sub.keylength || 256}:${sub.created || ''}:${sub.expires || ''}:${sub.fingerprint}\n`;
+          }
+        }
+        if (key.uids) {
+          for (const uid of key.uids) {
+            const uidFull = uid.email ? `${uid.name} <${uid.email}>` : uid.name;
+            output += `uid:${uidFull}:${key.created || ''}:${key.expires || ''}\n`;
+          }
+        }
+      } else {
+        output += `pub:${key.keyid}:${key.created || ''}:${key.fingerprint} ${uidStr}\n`;
+      }
+    }
+    return new Response(output, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+  }
+
+  return new Response('Unsupported operation: ' + op, { status: 400 });
+}
+
+// --- Main worker ---------------------------------------------------
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // HKP keyserver: /keyserver/pks/lookup
+    if (path === '/keyserver/pks/lookup' || path === '/pks/lookup') {
+      return handleHkpLookup(url);
+    }
 
     // /install.sh → redirect to GitHub.
     if (path === '/install.sh') {
@@ -48,12 +181,10 @@ export default {
     for (const repo of REPO_NAMES) {
       const prefix = '/' + repo + '/';
       if (path.startsWith(prefix) || path === '/' + repo) {
-        // Try static assets first (serves index.html if it exists).
         const assetResp = await env.ASSETS.fetch(request);
         if (assetResp.status !== 404) {
           return assetResp;
         }
-        // Not a static asset — proxy to R2.
         let r2Path = path;
         if (path === '/' + repo) {
           r2Path = path + '/';

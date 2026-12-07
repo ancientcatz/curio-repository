@@ -432,6 +432,19 @@ jobs:
           echo "Publishing to repo: $CURIO_REPO_NAME"
           ./builder/curio-builder publish
 
+      - name: Publish keys to R2 (HKP keyserver)
+        env:
+          CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          if [ -n "$CURIO_GPG_KEY_ID" ]; then
+            bash scripts/dev/publish-keys.sh
+          fi
+
       - name: Verify public URL
         run: |
           set -euxo pipefail
