@@ -35,12 +35,15 @@ echo "==> Parsing key metadata..."
 COLONS_OUTPUT="$(gpg --with-colons --list-keys "$KEY_ID" 2>/dev/null)"
 
 # Parse using Python for reliable field extraction.
+# Export KEY_ID so Python can read it from the environment.
+export CURIO_PUBKEY_KEY_ID="$KEY_ID"
 python3 << 'PYEOF' > "$TMPDIR_KEYS/index.json"
-import json, sys, subprocess
+import json, sys, subprocess, os
 
-# Run gpg --with-colons and parse the output.
+key_id = os.environ.get('CURIO_PUBKEY_KEY_ID', '')
+
 output = subprocess.run(
-    ['gpg', '--with-colons', '--list-keys', '${KEY_ID}'],
+    ['gpg', '--with-colons', '--list-keys', key_id],
     capture_output=True, text=True
 )
 

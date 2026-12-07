@@ -121,7 +121,7 @@ async function handleHkpLookup(url) {
         ? key.uids.map(u => u.email ? `${u.name} <${u.email}>` : u.name).join(',')
         : '';
       if (verbose) {
-        output += `pub:${key.keyid}:${key.algorithm || 'ed25519':${key.keylength || 256}:${key.created || ''}:${key.expires || ''}:${key.fingerprint}\n`;
+        output += `pub:${key.keyid}:${key.algorithm || 'ed25519'}:${key.keylength || 256}:${key.created || ''}:${key.expires || ''}:${key.fingerprint}\n`;
         if (key.subkeys) {
           for (const sub of key.subkeys) {
             output += `sub:${sub.keyid}:${sub.algorithm || 'ed25519'}:${sub.keylength || 256}:${sub.created || ''}:${sub.expires || ''}:${sub.fingerprint}\n`;
