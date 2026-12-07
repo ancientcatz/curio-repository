@@ -129,16 +129,6 @@ jobs:
         run: |
           bash scripts/dev/lint.sh --packages "${{ steps.changed.outputs.packages }}"
 
-      - name: Check for duplicate packages in our repos
-        if: steps.changed.outputs.packages != ''
-        env:
-          CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
-        run: |
-          bash scripts/dev/lint.sh --check-duplicates \
-            "${{ steps.repo.outputs.name }}" \
-            aarch64 x86_64 \
-            --packages "${{ steps.changed.outputs.packages }}"
-
       - name: Bump pkgrel for manually requested packages
         if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
         run: |
@@ -149,14 +139,21 @@ jobs:
       - name: Commit pkgrel bumps
         if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
         run: |
-          # Use github-actions[bot] identity for all workflow-generated
-          # commits. User-authored commits always use
-          # "Líng Yì <ancientcatz@proton.me>".
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add packages/
           git commit -m "chore: bump pkgrel for ${{ inputs.packages }}" || exit 0
           git push
+
+      - name: Check for duplicate packages in our repos
+        if: steps.changed.outputs.packages != ''
+        env:
+          CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+        run: |
+          bash scripts/dev/lint.sh --check-duplicates \
+            "${{ steps.repo.outputs.name }}" \
+            aarch64 x86_64 \
+            --packages "${{ steps.changed.outputs.packages }}"
 
   build:
     needs: lint
