@@ -7,7 +7,6 @@ name: nvchecker
 
 on:
   schedule:
-    # 4 times a day: every 6 hours at 00:00, 06:00, 12:00, 18:00 UTC
     - cron: '0 0,6,12,18 * * *'
   workflow_dispatch:
 
@@ -25,78 +24,15 @@ jobs:
       - name: Install nvchecker
         run: pip install nvchecker
 
-      - name: Run nvchecker for all packages
+      - name: Run nvchecker
         id: nvcheck
-        run: |
-          set -euo pipefail
-          UPDATES=""
-          UPDATE_COUNT=0
-
-          for pkgdir in packages/*/; do
-            [ -f "$pkgdir/PKGBUILD" ] || continue
-            [ -f "$pkgdir/.nvchecker.toml" ] || continue
-
-            pkgname="$(basename "$pkgdir")"
-
-            # Get current version from PKGBUILD.
-            current_ver="$(bash -c ". $pkgdir/PKGBUILD; echo \$pkgver" 2>/dev/null)"
-            current_rel="$(bash -c ". $pkgdir/PKGBUILD; echo \$pkgrel" 2>/dev/null)"
-
-            # Run nvchecker.
-            tmp_toml="$(mktemp)"
-            tmp_json="$(mktemp)"
-            cp "$pkgdir/.nvchecker.toml" "$tmp_toml"
-
-            nvchecker -c "$tmp_toml" -j -l ERROR 2>/dev/null > "$tmp_json" || true
-
-            # Parse the JSON output (one object per line).
-            upstream_ver=""
-            while IFS= read -r line; do
-                [ -z "$line" ] && continue
-                ver="$(echo "$line" | python3 -c "
-import sys, json
-try:
-    for k, v in json.load(sys.stdin).items():
-        if isinstance(v, dict) and 'version' in v:
-            print(v['version'])
-            break
-except: pass
-" 2>/dev/null)"
-                if [ -n "$ver" ]; then
-                    upstream_ver="$ver"
-                    break
-                fi
-            done < "$tmp_json"
-
-            rm -f "$tmp_toml" "$tmp_json"
-
-            if [ -z "$upstream_ver" ]; then
-                echo "$pkgname: could not determine upstream version"
-                continue
-            fi
-
-            if [ "$current_ver" != "$upstream_ver" ]; then
-                echo "$pkgname: $current_ver-$current_rel -> upstream $upstream_ver (UPDATE AVAILABLE)"
-                UPDATES="$UPDATES- $pkgname: $current_ver → $upstream_ver"$'\n'
-                UPDATE_COUNT=$((UPDATE_COUNT + 1))
-            else
-                echo "$pkgname: $current_ver-$current_rel (up to date)"
-            fi
-          done
-
-          echo "update_count=$UPDATE_COUNT" >> "$GITHUB_OUTPUT"
-          {
-            echo "updates<<EOF"
-            echo "$UPDATES"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+        run: bash scripts/dev/check-updates.sh
 
       - name: Create or update issue
         if: steps.nvcheck.outputs.update_count != '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Check if an open issue with the title already exists.
           EXISTING=$(gh issue list --repo ${{ github.repository }} \
             --search "nvchecker: updates available" \
             --state open \
@@ -108,22 +44,16 @@ except: pass
           ${{ steps.nvcheck.outputs.updates }}
 
           To update a package:
-          1. Edit the PKGBUILD \`pkgver\` and update checksums.
-          2. Reset \`pkgrel\` to 0.
-          3. Regenerate \`.SRCINFO\`.
-          4. Commit and push to \`alpha\`. The CI will build and publish."
+          1. Edit the PKGBUILD pkgver and update checksums.
+          2. Reset pkgrel to 0.
+          3. Regenerate .SRCINFO.
+          4. Commit and push to alpha. The CI will build and publish."
 
           if [ -n "$EXISTING" ]; then
-            # Update existing issue.
             gh issue edit "$EXISTING" --repo ${{ github.repository }} \
               --body "$BODY"
             echo "Updated issue #$EXISTING"
           else
-            # Create new issue.
-            gh issue create --repo ${{ github.repository }} \
-              --title "nvchecker: ${{ steps.nvcheck.outputs.update_count }} package(s) need updating" \
-              --body "$BODY" \
-              --label "update-available" 2>/dev/null || \
             gh issue create --repo ${{ github.repository }} \
               --title "nvchecker: ${{ steps.nvcheck.outputs.update_count }} package(s) need updating" \
               --body "$BODY"
@@ -135,7 +65,6 @@ except: pass
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Close any open nvchecker issues since all packages are up to date.
           ISSUES=$(gh issue list --repo ${{ github.repository }} \
             --search "nvchecker: updates available" \
             --state open \
