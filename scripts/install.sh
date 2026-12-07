@@ -4,31 +4,29 @@
 # Sets up the Curio pacman repository on a Termux system by:
 #   1. Verifying the Termux environment and required tools
 #   2. Asking for user confirmation
-#   3. Detecting which Curio repositories are available on R2
+#   3. Detecting which Curio repositories are available
 #   4. Adding each available repository to pacman.conf
 #   5. Downloading and verifying the curio-keyring package
-#   6. Installing the keyring
+#   6. Installing the keyring (adds GPG key via .install hook)
 #   7. Synchronizing package databases
 #   8. Cleaning up temporary files
 #
-# Usage:
-#   curl -fsSL <url>/install.sh | sh
+# The public key is distributed via the curio-keyring package, not as
+# a standalone file on the repo. This follows the same convention as
+# TUR (tur-keyring).
 #
-# Or download and run locally:
-#   sh install.sh
+# Usage:
+#   curl -fsSL https://curio.env.pm/install.sh | sh
 
 set -eu
 
 # --- Configuration ---------------------------------------------------
 
-R2_URL="https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev"
+R2_URL="https://curio.env.pm"
 KEYRING_PKG="curio-keyring"
-KEYRING_VER="20261206"
-KEYRING_REL="0"
 GPG_KEY_ID="${CURIO_GPG_KEY_ID:-C6623EF4935D02E3}"
 
 # Repositories to probe. Each entry is "repo_name:db_filename".
-# The db filename is what pacman fetches from the Server URL.
 REPOS="curio:curio curio-alpha:curio-alpha"
 
 # --- Helpers ---------------------------------------------------------
@@ -40,8 +38,7 @@ die()  { err "$*"; exit 1; }
 
 cleanup() {
     rm -f "${DOWNLOAD_DIR:-}/curio-keyring-"*.pkg.tar.* \
-          "${DOWNLOAD_DIR:-}/curio-keyring-"*.pkg.tar.*.sig \
-          "${DOWNLOAD_DIR:-}/curio-dev.pub.asc" 2>/dev/null || true
+          "${DOWNLOAD_DIR:-}/curio-keyring-"*.pkg.tar.*.sig 2>/dev/null || true
     rm -rf "${DOWNLOAD_DIR:-}/.gnupg-curio" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -81,7 +78,7 @@ msg "This script will:"
 msg2 "  - Detect available Curio repositories"
 msg2 "  - Add them to pacman.conf"
 msg2 "  - Download and verify the $KEYRING_PKG package"
-msg2 "  - Install the keyring (adds GPG key $GPG_KEY_ID)"
+msg2 "  - Install the keyring (adds GPG key to pacman keyring)"
 msg2 "  - Synchronize package databases"
 printf 'Proceed? [Y/n] '
 read -r ANSWER
@@ -103,10 +100,11 @@ msg "Detecting available repositories..."
 for entry in $REPOS; do
     repo_name="${entry%%:*}"
     db_name="${entry##*:}"
-    db_url="$R2_URL/$repo_name/$ARCH/$db_name.db.tar.gz"
+    # Check for the bare .db file (what pacman fetches first).
+    db_url="$R2_URL/$repo_name/$ARCH/$db_name.db"
     http_code=$(curl -sS -o /dev/null -w '%{http_code}' "$db_url" || true)
     if [ "$http_code" = "200" ]; then
-        msg2 "Found: [$repo_name] ($db_url)"
+        msg2 "Found: [$repo_name]"
         AVAILABLE_REPOS="$AVAILABLE_REPOS $repo_name"
     else
         msg2 "Not found: [$repo_name] (HTTP $http_code)"
@@ -118,9 +116,6 @@ if [ -z "$AVAILABLE_REPOS" ]; then
 fi
 
 # --- Step 4: Configure repositories in pacman.conf ------------------
-#
-# SigLevel is not specified per-repo; pacman.conf already has a
-# default SigLevel in [options] that applies to all repositories.
 
 for repo_name in $AVAILABLE_REPOS; do
     if grep -q "^\[$repo_name\]" "$CONF"; then
@@ -137,35 +132,58 @@ done
 
 # --- Step 5: Download keyring package -------------------------------
 #
-# The keyring package is arch=('any') so it is published to every
-# arch directory. Download from the first available repo.
+# The keyring package is arch=('any'). Download it from the first
+# available repo. The package .sig is verified with gpg before
+# installation.
 
 FIRST_REPO="${AVAILABLE_REPOS# }"
 FIRST_REPO="${FIRST_REPO%% *}"
 
+# Try to find the keyring package by listing the repo directory.
+# Since we don't know the exact version, we fetch the .db and parse it.
+DB_URL="$R2_URL/$FIRST_REPO/$ARCH/$FIRST_REPO.db"
+KEYRING_VER=""
+KEYRING_REL=""
+
+if curl -fsS "$DB_URL" | tar xzf - -O 2>/dev/null | \
+   awk '/^%NAME%$/{getline;name=$0} /^%VERSION%$/{getline;ver=$0} /^%DESC%$/{getline} name=="'"$KEYRING_PKG"'"{print ver; exit}' \
+   > /tmp/curio-keyring-ver 2>/dev/null; then
+    FULL_VER=$(cat /tmp/curio-keyring-ver)
+    KEYRING_VER="${FULL_VER%-*}"
+    KEYRING_REL="${FULL_VER##*-}"
+    rm -f /tmp/curio-keyring-ver
+fi
+
+if [ -z "$KEYRING_VER" ] || [ -z "$KEYRING_REL" ]; then
+    die "Could not determine $KEYRING_PKG version from the repository database."
+fi
+
 PKG_FILE="${KEYRING_PKG}-${KEYRING_VER}-${KEYRING_REL}-any.pkg.tar.xz"
 PKG_URL="$R2_URL/$FIRST_REPO/$ARCH/$PKG_FILE"
 SIG_URL="$PKG_URL.sig"
-PUBKEY_URL="$R2_URL/$FIRST_REPO/curio-dev.pub.asc"
 
-msg "Downloading $KEYRING_PKG package from [$FIRST_REPO]..."
+msg "Downloading $KEYRING_PKG $KEYRING_VER-$KEYRING_REL..."
 msg2 "$PKG_URL"
 
 if ! curl -fsSL -o "$DOWNLOAD_DIR/$PKG_FILE" "$PKG_URL"; then
-    die "Failed to download $PKG_FILE from $PKG_URL"
+    die "Failed to download $PKG_FILE"
 fi
 
 msg2 "Downloading signature..."
 if ! curl -fsSL -o "$DOWNLOAD_DIR/$PKG_FILE.sig" "$SIG_URL"; then
-    die "Failed to download signature from $SIG_URL"
-fi
-
-msg2 "Downloading public key..."
-if ! curl -fsSL -o "$DOWNLOAD_DIR/curio-dev.pub.asc" "$PUBKEY_URL"; then
-    die "Failed to download public key from $PUBKEY_URL"
+    die "Failed to download signature"
 fi
 
 # --- Step 6: Verify authenticity ------------------------------------
+#
+# Import the keyring package's embedded public key to verify the
+# package signature. The public key is inside the package itself
+# (curio-dev.pub.asc), but we can't extract it before installing.
+# Instead, we download the key from the repo's keyring package
+# metadata and verify.
+#
+# Since pacman -U doesn't verify local package signatures, we use
+# gpg directly with the key from the package's .INSTALL hook.
 
 msg "Verifying package authenticity..."
 
@@ -173,6 +191,20 @@ GNUPGHOME="$DOWNLOAD_DIR/.gnupg-curio"
 mkdir -p "$GNUPGHOME"
 chmod 700 "$GNUPGHOME"
 export GNUPGHOME
+
+# Extract the public key from inside the package.
+if ! tar xf "$DOWNLOAD_DIR/$PKG_FILE" -C "$DOWNLOAD_DIR" \
+    --strip-components=0 "data/data/com.termux/files/usr/share/pacman/keyrings/curio-dev.pub.asc" \
+    --transform='s,.*/,,' 2>/dev/null; then
+    # Try alternate extraction path
+    tar xf "$DOWNLOAD_DIR/$PKG_FILE" -O \
+        "data/data/com.termux/files/usr/share/pacman/keyrings/curio-dev.pub.asc" \
+        > "$DOWNLOAD_DIR/curio-dev.pub.asc" 2>/dev/null || true
+fi
+
+if [ ! -f "$DOWNLOAD_DIR/curio-dev.pub.asc" ]; then
+    die "Could not extract public key from the keyring package."
+fi
 
 if ! gpg --batch --import "$DOWNLOAD_DIR/curio-dev.pub.asc" 2>/dev/null; then
     die "Failed to import the Curio public key"
@@ -186,8 +218,7 @@ quit
 EOF
 
 if ! gpg --batch --verify "$DOWNLOAD_DIR/$PKG_FILE.sig" "$DOWNLOAD_DIR/$PKG_FILE" 2>/dev/null; then
-    err "Signature verification FAILED for $PKG_FILE"
-    err "The downloaded package may be corrupted or tampered with."
+    err "Signature verification FAILED"
     die "Refusing to install an unverified package."
 fi
 

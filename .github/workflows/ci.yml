@@ -437,19 +437,20 @@ jobs:
           set -euxo pipefail
           PUBLIC_BASE="$CURIO_R2_PUBLIC_URL/$CURIO_REPO_NAME"
           for arch in aarch64 x86_64; do
-            URL="$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.tar.gz"
-            echo "Fetching $URL"
-            curl -fsSL -o "/tmp/db.$arch" "$URL"
+            # Verify the bare .db (what pacman fetches first).
+            DB_BARE="$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db"
+            echo "Fetching $DB_BARE"
+            curl -fsSL -o "/tmp/db.$arch" "$DB_BARE"
             ENTRY_COUNT=$(tar tzf "/tmp/db.$arch" | grep -c '/desc$' || true)
             echo "$arch: $ENTRY_COUNT package entries"
             test "$ENTRY_COUNT" -ge 1
+            # Also verify the .db.tar.gz fallback.
+            curl -fsSL -o /dev/null "$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.tar.gz"
             if [ -n "$CURIO_GPG_KEY_ID" ]; then
+              curl -fsSL -o /dev/null "$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.sig"
               curl -fsSL -o /dev/null "$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.tar.gz.sig"
             fi
           done
-          if [ -n "$CURIO_GPG_KEY_ID" ]; then
-            curl -fsSL -o /dev/null "$PUBLIC_BASE/curio-dev.pub.asc"
-          fi
 
   deploy-pages:
     needs: [lint, publish]
