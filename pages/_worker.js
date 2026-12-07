@@ -103,11 +103,13 @@ async function handleHkpLookup(url) {
       return new Response('Key not found in storage', { status: 404 });
     }
     const keyData = await keyResp.text();
+    // GPG's dirmngr expects text/plain content type and no CORS headers.
+    // application/pgp-keys is technically correct but not recognized
+    // by all GPG versions.
     return new Response(keyData, {
       status: 200,
       headers: {
-        'Content-Type': 'application/pgp-keys',
-        'Access-Control-Allow-Origin': '*',
+        'Content-Type': 'text/plain',
       },
     });
   }

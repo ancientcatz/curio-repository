@@ -9,11 +9,10 @@
 #   5. Receiving the GPG key via HKP keyserver (pacman-key --recv-key)
 #   6. Locally signing the key (pacman-key --lsign-key)
 #   7. Synchronizing package databases
-#   8. Cleaning up
 #
 # The public key is fetched from the Curio HKP keyserver at
-# https://curio.env.pm/keyserver/pks/lookup. This replaces the
-# standalone keyring package download.
+# https://curio.env.pm/pks/lookup. GPG auto-appends /pks/lookup to
+# the keyserver URL, so we pass just the domain.
 #
 # Usage:
 #   curl -fsSL https://curio.env.pm/install.sh | sh
@@ -23,7 +22,6 @@ set -eu
 # --- Configuration ---------------------------------------------------
 
 R2_URL="https://curio.env.pm"
-KEYSERVER="$R2_URL/keyserver"
 GPG_KEY_ID="${CURIO_GPG_KEY_ID:-C6623EF4935D02E3}"
 
 # Repositories to probe.
@@ -121,15 +119,16 @@ done
 
 # --- Step 5: Receive GPG key via HKP keyserver ----------------------
 #
-# pacman-key --recv-key fetches the key from the HKP keyserver and
-# adds it to pacman's keyring. The keyserver is implemented as a
-# Cloudflare Pages function at /keyserver/pks/lookup.
+# pacman-key --recv-key fetches the key from the HKP keyserver.
+# GPG auto-appends /pks/lookup to the keyserver URL, so we pass
+# just the domain. The keyserver is implemented as a Cloudflare
+# Pages function at /pks/lookup.
 
 msg "Receiving GPG key $GPG_KEY_ID via HKP keyserver..."
 
-if ! pacman-key --recv-key "$GPG_KEY_ID" "$KEYSERVER"; then
+if ! pacman-key --recv-key "$GPG_KEY_ID" "$R2_URL"; then
     err "pacman-key --recv-key failed."
-    err "The HKP keyserver at $KEYSERVER may be unavailable."
+    err "The HKP keyserver at $R2_URL may be unavailable."
     die "Could not receive the GPG key."
 fi
 msg2 "Key received."
