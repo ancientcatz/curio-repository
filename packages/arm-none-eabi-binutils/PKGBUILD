@@ -18,7 +18,7 @@
 
 pkgname=arm-none-eabi-binutils
 pkgver=2.47
-pkgrel=1
+pkgrel=0
 pkgdesc="GNU Binutils for the arm-none-eabi bare-metal target (cross-assembler, cross-linker, cross-binutils)"
 arch=('x86_64' 'aarch64' 'arm' 'i686')
 url="https://www.gnu.org/software/binutils/"

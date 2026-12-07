@@ -7,7 +7,7 @@
 
 pkgname=curio-keyring
 pkgver=20261206
-pkgrel=6
+pkgrel=0
 pkgdesc="Curio repository keyring (GPG public key for package signing)"
 arch=('any')
 url="https://github.com/ancientcatz/curio-repository"
