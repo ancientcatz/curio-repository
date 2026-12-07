@@ -23,8 +23,8 @@ pacman -Syu --noconfirm --overwrite "*" bsdtar xz-utils
 # Import the repo public key into the pacman keyring if signing is
 # enabled.
 SIGLEVEL="Optional"
-if [ -n "${CURIO_GPG_KEY_ID:-}" ] && [ -f /tmp/curio-dev.pub.asc ]; then
-    pacman-key --add /tmp/curio-dev.pub.asc
+if [ -n "${CURIO_GPG_KEY_ID:-}" ] && [ -f /tmp/curio.pub.asc ]; then
+    pacman-key --add /tmp/curio.pub.asc
     pacman-key --lsign-key "$CURIO_GPG_KEY_ID"
     SIGLEVEL="PackageRequired DatabaseOptional"
 fi

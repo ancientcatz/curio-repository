@@ -197,18 +197,18 @@ jobs:
           CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
         run: |
           if [ -n "$CURIO_GPG_KEY" ]; then
-            printf '%s' "$CURIO_GPG_KEY" > /tmp/curio-dev.asc
-            chmod 600 /tmp/curio-dev.asc
-            sudo chown 1000:1000 /tmp/curio-dev.asc
+            printf '%s' "$CURIO_GPG_KEY" > /tmp/curio.asc
+            chmod 600 /tmp/curio.asc
+            sudo chown 1000:1000 /tmp/curio.asc
           fi
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
-            printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio-dev.pub.asc
-            chmod 644 /tmp/curio-dev.pub.asc
-            sudo chown 1000:1000 /tmp/curio-dev.pub.asc
+            printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio.pub.asc
+            chmod 644 /tmp/curio.pub.asc
+            sudo chown 1000:1000 /tmp/curio.pub.asc
             # Also write the public key to the keyring package directory
             # so the keyring package always ships the latest key.
             if [ -d packages/curio-keyring ]; then
-              cp /tmp/curio-dev.pub.asc packages/curio-keyring/curio-dev.pub.asc
+              cp /tmp/curio.pub.asc packages/curio-keyring/curio.pub.asc
             fi
           fi
 
@@ -299,9 +299,9 @@ jobs:
             cp -a build/keys/. keys/ 2>/dev/null || true
           fi
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
-            printf '%s' "$CURIO_GPG_PUBKEY" | sudo tee "$PWD/curio-dev.pub.asc" > /dev/null
-            sudo chmod 644 "$PWD/curio-dev.pub.asc"
-            sudo chown 1000:1000 "$PWD/curio-dev.pub.asc"
+            printf '%s' "$CURIO_GPG_PUBKEY" | sudo tee "$PWD/curio.pub.asc" > /dev/null
+            sudo chmod 644 "$PWD/curio.pub.asc"
+            sudo chown 1000:1000 "$PWD/curio.pub.asc"
           fi
           sudo chown -R 1000:1000 "$PWD"
 
@@ -322,9 +322,9 @@ jobs:
             -e CURIO_REPO_NAME \
             "$BUILDER_IMAGE" \
             bash -c '
-              if [ -f /work/curio-dev.pub.asc ]; then
-                cp /work/curio-dev.pub.asc /tmp/curio-dev.pub.asc
-                chmod 644 /tmp/curio-dev.pub.asc
+              if [ -f /work/curio.pub.asc ]; then
+                cp /work/curio.pub.asc /tmp/curio.pub.asc
+                chmod 644 /tmp/curio.pub.asc
               fi
               exec bash scripts/dev/test-in-container.sh '"${{ matrix.arch }}"'
             '
@@ -385,8 +385,8 @@ jobs:
               mkdir -p "repo/$arch"
               cp -a "$arch_dir/$arch/." "repo/$arch/"
             fi
-            if [ -f "$arch_dir/curio-dev.pub.asc" ] && [ ! -f "repo/curio-dev.pub.asc" ]; then
-              cp -a "$arch_dir/curio-dev.pub.asc" repo/
+            if [ -f "$arch_dir/curio.pub.asc" ] && [ ! -f "repo/curio.pub.asc" ]; then
+              cp -a "$arch_dir/curio.pub.asc" repo/
             fi
           done
           find repo -maxdepth 3 -type f | sort
@@ -396,8 +396,8 @@ jobs:
           CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
         run: |
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
-            printf '%s' "$CURIO_GPG_PUBKEY" > repo/curio-dev.pub.asc
-            echo "CURIO_GPG_PUBKEY_FILE=$PWD/repo/curio-dev.pub.asc" >> "$GITHUB_ENV"
+            printf '%s' "$CURIO_GPG_PUBKEY" > repo/curio.pub.asc
+            echo "CURIO_GPG_PUBKEY_FILE=$PWD/repo/curio.pub.asc" >> "$GITHUB_ENV"
           fi
 
       - name: Sign databases with GPG
@@ -431,6 +431,9 @@ jobs:
           ./builder/curio-builder publish
 
       - name: Publish keys to R2 (HKP keyserver)
+        # Only publish keys when the keyring package changed.
+        # This avoids re-uploading the same key on every workflow run.
+        if: contains(needs.lint.outputs.changed-packages, 'curio-keyring')
         env:
           CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
           CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
@@ -439,9 +442,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
         run: |
-          if [ -n "$CURIO_GPG_KEY_ID" ]; then
-            bash scripts/dev/publish-keys.sh
-          fi
+          bash scripts/dev/publish-keys.sh
 
       - name: Verify public URL
         run: |

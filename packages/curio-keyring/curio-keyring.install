@@ -1,5 +1,5 @@
 _prefix="${PREFIX:-/data/data/com.termux/files/usr}"
-_keyfile="$_prefix/share/pacman/keyrings/curio-dev.pub.asc"
+_keyfile="$_prefix/share/pacman/keyrings/curio.pub.asc"
 _keyid=C6623EF4935D02E3
 
 post_install() {

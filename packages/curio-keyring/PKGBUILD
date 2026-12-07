@@ -13,7 +13,7 @@ arch=('any')
 url="https://github.com/ancientcatz/curio-repository"
 license=('0BSD')
 install=curio-keyring.install
-source=("curio-dev.pub.asc")
+source=("curio.pub.asc")
 sha256sums=('SKIP')
 
 # Primary key ID (certification). The signing subkey
@@ -22,6 +22,6 @@ sha256sums=('SKIP')
 _keyid=C6623EF4935D02E3
 
 package() {
-    install -Dm644 "$srcdir/curio-dev.pub.asc" \
-        "$pkgdir$PREFIX/share/pacman/keyrings/curio-dev.pub.asc"
+    install -Dm644 "$srcdir/curio.pub.asc" \
+        "$pkgdir$PREFIX/share/pacman/keyrings/curio.pub.asc"
 }

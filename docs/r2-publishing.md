@@ -30,8 +30,8 @@ that treat metadata as no-cache and package archives as long-lived.
 Import the repo public key:
 
 ```bash
-curl -O https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/curio/curio-dev.pub.asc
-pacman-key --add curio-dev.pub.asc
+curl -O https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev/curio/curio.pub.asc
+pacman-key --add curio.pub.asc
 pacman-key --lsign-key 16644DAA03DD07BC
 ```
 
@@ -71,7 +71,7 @@ Secrets:
 | `R2_SECRET_ACCESS_KEY` | S3 secret for the bucket.   |
 | `R2_API_TOKEN`       | Cloudflare API token. Not used by the publish workflow; kept for future bucket-lifecycle operations. |
 | `CURIO_GPG_KEY`      | ASCII-armored private key used by makepkg `--sign` and `repo-add -s`. |
-| `CURIO_GPG_PUBKEY`   | ASCII-armored public key, uploaded to R2 as `curio/curio-dev.pub.asc` for client download. |
+| `CURIO_GPG_PUBKEY`   | ASCII-armored public key, uploaded to R2 as `curio/curio.pub.asc` for client download. |
 
 The publish workflow reads `vars.R2_*` and `vars.CURIO_GPG_KEY_ID`
 into `CURIO_*` env vars, and `secrets.R2_ACCESS_KEY_ID` /

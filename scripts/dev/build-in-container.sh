@@ -30,7 +30,7 @@ esac
 
 # --- GPG key import (isolated temporary home) ---
 #
-# The signing key is written to /tmp/curio-dev.asc by the workflow
+# The signing key is written to /tmp/curio.asc by the workflow
 # before invoking this script. We import it into an isolated GnuPG
 # home directory, verify the key structure, and use the signing
 # subkey for package signatures.
@@ -38,13 +38,13 @@ esac
 GPG_KEY_ID="${CURIO_GPG_KEY_ID:-}"
 SIGNING_SUBKEY=""
 
-if [ -n "$GPG_KEY_ID" ] && [ -f /tmp/curio-dev.asc ]; then
+if [ -n "$GPG_KEY_ID" ] && [ -f /tmp/curio.asc ]; then
     # Create an isolated temporary GnuPG home.
     export GNUPGHOME="$(mktemp -d /tmp/curio-gnupg-XXXXXX)"
     chmod 700 "$GNUPGHOME"
 
     # Import the private key.
-    gpg --batch --import /tmp/curio-dev.asc 2>&1 | grep -v "^gpg: key.*secret key" || true
+    gpg --batch --import /tmp/curio.asc 2>&1 | grep -v "^gpg: key.*secret key" || true
 
     # Verify the expected primary key exists.
     if ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
@@ -106,7 +106,7 @@ fi
 
 # --- Export public key ---
 
-if [ -n "$GPG_KEY_ID" ] && [ -f /tmp/curio-dev.pub.asc ]; then
+if [ -n "$GPG_KEY_ID" ] && [ -f /tmp/curio.pub.asc ]; then
     mkdir -p keys
-    cp /tmp/curio-dev.pub.asc keys/curio-dev.pub.asc
+    cp /tmp/curio.pub.asc keys/curio.pub.asc
 fi

@@ -5,7 +5,7 @@ path = [
   "PKGBUILD",
   ".SRCINFO",
   "curio-keyring.install",
-  "curio-dev.pub.asc",
+  "curio.pub.asc",
   "REUSE.toml",
 ]
 SPDX-FileCopyrightText = "2026 Líng Yì <ancientcatz@proton.me>"

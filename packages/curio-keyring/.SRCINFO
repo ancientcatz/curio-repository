@@ -5,7 +5,7 @@ pkgbase = curio-keyring
 	url = https://github.com/ancientcatz/curio-repository
 	arch = any
 	license = 0BSD
-	source = curio-dev.pub.asc
+	source = curio.pub.asc
 	sha256sums = SKIP
 
 pkgname = curio-keyring

@@ -10,7 +10,7 @@
 # because pacman fetches <repo>.db first and only falls back to
 # <repo>.db.tar.gz if that 404s. Without the bare form, pacman -Sy fails.
 #
-# The pubkey (curio-dev.pub.asc) is NOT uploaded to the repo. The keyring
+# The pubkey (curio.pub.asc) is NOT uploaded to the repo. The keyring
 # is distributed as the curio-keyring package, following the same
 # convention as TUR (tur-keyring).
 
