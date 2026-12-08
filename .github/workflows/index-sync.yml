@@ -1,13 +1,24 @@
 name: index-sync
 
-# Regenerate the repository index page from the live R2 database.
-# This ensures the index page always matches what's actually published,
-# not what was in the local source tree at deploy time.
+# Unified workflow: nvchecker + index page synchronization.
 #
-# Runs:
-# - After publish (triggered by ci.yml via workflow_dispatch)
-# - On schedule (4x/day, same as nvchecker)
-# - Manually via workflow_dispatch
+# Runs 4x/day and on manual dispatch. Performs:
+#   1. Runs nvchecker to detect upstream version updates
+#   2. Creates/updates/closes GitHub issues for available updates
+#   3. Regenerates index pages from the live R2 repo database
+#   4. Deploys to Cloudflare Pages
+#
+# Index sync is needed after:
+#   - Publishing a new package or version (triggered by ci.yml)
+#   - nvchecker detects a new upstream version (badge update)
+#   - Package deletion (manual trigger)
+#
+# TUR deletion approach: TUR uses a `deleted_<repo>_packages.txt` file
+# on their staging bucket. The downstream `dists` repo reads it and
+# runs `repo-remove`. We follow a simpler approach: the repo database
+# is regenerated from scratch on each publish (repo-add creates a fresh
+# database), so deleted packages are simply not included. Old package
+# archives are pruned by publish_prune_old().
 
 on:
   schedule:
@@ -16,35 +27,30 @@ on:
 
 permissions:
   contents: read
+  issues: write
   deployments: write
   packages: read
+  actions: write
 
 env:
-  BUILDER_IMAGE: ghcr.io/ancientcatz/curio-builder:latest
   R2_PUBLIC_URL: https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev
+  INSTALL_URL: https://curio.env.pm/install.sh
 
 jobs:
-  sync-index:
+  sync:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: '1.23'
 
       - name: Cache Go binary
         id: go-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: index-page/curio-index
           key: curio-index-${{ runner.os }}-${{ hashFiles('index-page/*.go', 'index-page/go.mod', 'index-page/go.sum') }}
@@ -60,12 +66,58 @@ jobs:
       - name: Install nvchecker
         run: pip install nvchecker
 
-      - name: Generate index pages for all repos
+      # --- Step 1: Run nvchecker ---
+      - name: Run nvchecker
+        id: nvcheck
+        run: bash scripts/dev/check-updates.sh
+
+      # --- Step 2: Create or update issues ---
+      - name: Create or update issue
+        if: steps.nvcheck.outputs.update_count != '0'
         env:
-          INSTALL_URL: https://curio.env.pm/install.sh
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXISTING=$(gh issue list --repo ${{ github.repository }} \
+            --search "nvchecker: updates available" \
+            --state open \
+            --json number \
+            --jq '.[0].number' 2>/dev/null || true)
+
+          BODY="The following packages have upstream updates available:
+
+          ${{ steps.nvcheck.outputs.updates }}
+
+          To update a package:
+          1. Edit the PKGBUILD pkgver and update checksums.
+          2. Reset pkgrel to 0.
+          3. Regenerate .SRCINFO.
+          4. Commit and push to alpha."
+
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" --repo ${{ github.repository }} --body "$BODY"
+          else
+            gh issue create --repo ${{ github.repository }} \
+              --title "nvchecker: ${{ steps.nvcheck.outputs.update_count }} package(s) need updating" \
+              --body "$BODY"
+          fi
+
+      - name: Close resolved issues
+        if: steps.nvcheck.outputs.update_count == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ISSUES=$(gh issue list --repo ${{ github.repository }} \
+            --search "nvchecker: updates available" \
+            --state open --json number --jq '.[].number' 2>/dev/null || true)
+          for issue in $ISSUES; do
+            gh issue close "$issue" --repo ${{ github.repository }} \
+              --comment "All packages are up to date."
+          done
+
+      # --- Step 3: Regenerate index pages from live R2 ---
+      - name: Generate index pages
         run: |
           for repo in curio-alpha curio; do
-            # Check if the repo exists on R2.
             HTTP=$(curl -sS -o /dev/null -w '%{http_code}' \
               "$R2_PUBLIC_URL/$repo/x86_64/$repo.db" || true)
             if [ "$HTTP" != "200" ]; then
@@ -82,6 +134,7 @@ jobs:
               -o "pages/$repo/index.html"
           done
 
+      # --- Step 4: Deploy to Cloudflare Pages ---
       - name: Create Pages project if it does not exist
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.R2_API_TOKEN }}
