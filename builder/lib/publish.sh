@@ -77,46 +77,59 @@ publish_list_existing() {
         --output text 2>/dev/null | tr '\t' '\n' | sort -u
 }
 
-# Remove old package versions from R2. Only keep the packages that
-# exist in the local repo directory (the latest versions).
+# Remove old package versions from R2. Only removes packages that
+# have the SAME pkgname as a package being published now, but with a
+# different version. Packages from other PKGBUILDs are left untouched.
 publish_prune_old() {
     local arch="$1" src
     src="$CURIO_REPODEST/$arch"
     [ -d "$src" ] || return 0
 
-    # Collect the set of package filenames we're about to upload.
-    local -a keep_files=()
+    # Collect pkgnames being published (not full filenames).
+    local -a keep_names=()
     shopt -s nullglob
     for f in "$src"/*"$CURIO_PKGEXT"; do
-        keep_files+=("$(basename "$f")")
+        local base
+        base="$(basename "$f")"
+        # Extract pkgname: strip -<ver>-<rel>-<arch>.pkg.tar.<ext>
+        local pkgname
+        pkgname="$(echo "$base" | sed -E "s/-(.*)-(${arch}|any)${CURIO_PKGEXT//./\\.}/\1/")"
+        # Strip version-rel from the end.
+        pkgname="$(echo "$pkgname" | sed -E 's/-[0-9].*-[0-9]+$//')"
+        keep_names+=("$pkgname")
     done
     shopt -u nullglob
 
-    # List existing objects on R2 and delete any .pkg.tar.* files
-    # that are NOT in our keep set.
+    # List existing R2 objects and delete old versions of packages
+    # being replaced (same pkgname, different filename).
     local existing
     existing="$(publish_list_existing "$arch")"
-    if [ -z "$existing" ]; then
-        return 0
-    fi
+    [ -z "$existing" ] && return 0
 
-    local key base keep
+    local key base pkgname is_replaced is_current
     while IFS= read -r key; do
         [ -z "$key" ] && continue
         base="$(basename "$key")"
-        # Only consider package files for deletion.
         case "$base" in
             *"$CURIO_PKGEXT"|*"$CURIO_PKGEXT.sig")
-                # Check if this file is in our keep set.
-                keep=false
-                for f in "${keep_files[@]}"; do
-                    if [ "$base" = "$f" ] || [ "$base" = "$f.sig" ]; then
-                        keep=true
-                        break
-                    fi
+                # Extract pkgname from existing R2 file.
+                pkgname="$(echo "$base" | sed -E "s/-(.*)-(${arch}|any)${CURIO_PKGEXT//./\\.}//" | sed -E 's/-[0-9].*-[0-9]+$//')"
+                # Is this pkgname being published now?
+                is_replaced=false
+                for name in "${keep_names[@]}"; do
+                    [ "$pkgname" = "$name" ] && is_replaced=true && break
                 done
-                if [ "$keep" = "false" ]; then
-                    publish_delete "$key"
+                # If being replaced, check if this exact file is the new version.
+                if [ "$is_replaced" = "true" ]; then
+                    is_current=false
+                    shopt -s nullglob
+                    for f in "$src"/*"$CURIO_PKGEXT"; do
+                        local fbase
+                        fbase="$(basename "$f")"
+                        [ "$base" = "$fbase" ] || [ "$base" = "$fbase.sig" ] && is_current=true && break
+                    done
+                    shopt -u nullglob
+                    [ "$is_current" = "false" ] && publish_delete "$key"
                 fi
                 ;;
         esac
