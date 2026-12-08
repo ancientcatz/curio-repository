@@ -126,9 +126,9 @@ done
 
 msg "Receiving GPG key $GPG_KEY_ID via HKP keyserver..."
 
-if ! pacman-key --recv-key "$GPG_KEY_ID" "$R2_URL"; then
+if ! pacman-key --recv-key "$GPG_KEY_ID" "hkps://curio.env.pm"; then
     err "pacman-key --recv-key failed."
-    err "The HKP keyserver at $R2_URL may be unavailable."
+    err "The HKP keyserver at hkps://curio.env.pm may be unavailable."
     die "Could not receive the GPG key."
 fi
 msg2 "Key received."
