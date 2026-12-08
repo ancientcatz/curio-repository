@@ -134,8 +134,9 @@ build() {
 # package(): stage into $pkgdir.
 #
 # make install creates hard links between $PREFIX/bin/arm-none-eabi-as
-# and $PREFIX/arm-none-eabi/bin/as (same inode). makepkg/tar preserves
-# them, so nothing to do on that front.
+# and $PREFIX/arm-none-eabi/bin/as (same inode). These are broken into
+# independent copies in package() because Android cannot create hard
+# links during pacman extraction.
 
 package() {
     cd "$srcdir/binutils-$pkgver"
@@ -144,17 +145,18 @@ package() {
 
     make DESTDIR="$pkgdir" install
 
-    # Drop files the host binutils package already owns. Without this,
-    # pacman -U fails with "exists in filesystem (owned by binutils)".
-    #   lib/bfd-plugins/  host binutils ships its own libdep.so
-    #   share/info/       info pages; we built --disable-nls, so the
-    #                     dir is mostly empty, but make install makes
-    #                     it anyway
-    #   share/locale/     i18n; should not exist with --disable-nls,
-    #                     removed defensively
+    # Drop files the host binutils package already owns.
     rm -rf "$pkgdir$prefix/lib/bfd-plugins"
     rm -rf "$pkgdir$prefix/share/info"
     rm -rf "$pkgdir$prefix/share/locale"
+
+    # Replace hard links with copies. make install creates hard links
+    # between $PREFIX/bin/arm-none-eabi-* and $PREFIX/arm-none-eabi/bin/*.
+    # On Android, hard links cannot be created by non-root users during
+    # pacman extraction, causing "Can't create" warnings and missing
+    # binaries. Use cp --remove-destination to break each hard link
+    # while preserving file content.
+    find "$pkgdir$prefix" -type f -links +1 -exec cp --remove-destination {} {} \;
 
     # Smoke-test the just-installed as. Its only runtime dep is libc,
     # so running it from $pkgdir is safe.

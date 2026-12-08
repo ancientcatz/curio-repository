@@ -103,19 +103,29 @@ for repo_name in $AVAILABLE_REPOS; do
     fi
 done
 
-# --- Step 5: Receive GPG key via HKP --------------------------------
+# --- Step 5: Receive GPG key ---------------------------------------
 #
-# pacman-key --recv-key takes the key ID as a positional argument
-# and the keyserver via --keyserver. GPG's dirmngr uses the hkps://
-# scheme (not https://) and auto-appends /pks/lookup.
+# Try pacman-key --recv-key via HKP first. If it fails (IPv6 routing,
+# network issues, etc.), fall back to direct HTTPS download and
+# manual import via pacman-key --add.
 
 msg "Receiving GPG key $GPG_KEY_ID..."
 
-if ! pacman-key --recv-key "$GPG_KEY_ID" --keyserver "hkps://$CURIO_DOMAIN"; then
-    err "Failed to receive key from hkps://$CURIO_DOMAIN"
-    die "Key reception failed."
+if pacman-key --recv-key "$GPG_KEY_ID" --keyserver "hkps://$CURIO_DOMAIN"; then
+    msg2 "Key received via HKP keyserver."
+else
+    msg2 "HKP failed, falling back to direct HTTPS download..."
+    KEY_FILE="$PREFIX/tmp/curio-key.asc"
+    if ! curl -fsSL -o "$KEY_FILE" "https://$CURIO_DOMAIN/pks/lookup?op=get&search=0x${GPG_KEY_ID}"; then
+        die "Could not download GPG key from https://$CURIO_DOMAIN"
+    fi
+    if ! pacman-key --add "$KEY_FILE"; then
+        rm -f "$KEY_FILE"
+        die "Could not import GPG key."
+    fi
+    rm -f "$KEY_FILE"
+    msg2 "Key received via direct download."
 fi
-msg2 "Key received."
 
 # --- Step 6: Locally sign the key -----------------------------------
 
