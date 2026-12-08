@@ -33,7 +33,7 @@ permissions:
   actions: write
 
 env:
-  R2_PUBLIC_URL: https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev
+  R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
   INSTALL_URL: https://curio.env.pm/install.sh
 
 jobs:

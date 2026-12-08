@@ -14,7 +14,10 @@
 //   GET /keyserver/pks/lookup?op=index&search=<query>
 //     → Returns key index info from R2 keys/index.json
 
-const R2_PUBLIC_URL = 'https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev';
+// R2 public URL. Read from Cloudflare Pages environment variable
+// at request time (env is available in the fetch handler).
+// Falls back to the production domain.
+const R2_PUBLIC_URL_DEFAULT = 'https://curio.r2.ancz.eu.org';
 const INSTALL_SCRIPT_URL = 'https://github.com/ancientcatz/curio-repository/raw/refs/heads/alpha/scripts/install.sh';
 
 const REPO_NAMES = ['curio', 'curio-alpha'];
@@ -38,8 +41,8 @@ function normalizeSearch(search) {
 }
 
 // Fetch the key index from R2.
-async function fetchKeyIndex() {
-  const resp = await fetch(R2_PUBLIC_URL + '/keys/index.json');
+async function fetchKeyIndex(r2PublicUrl) {
+  const resp = await fetch(r2PublicUrl + '/keys/index.json');
   if (!resp.ok) return { keys: [] };
   try {
     return await resp.json();
@@ -79,7 +82,7 @@ function searchKeys(index, search) {
 }
 
 // Handle HKP lookup request.
-async function handleHkpLookup(url) {
+async function handleHkpLookup(url, r2PublicUrl) {
   const op = url.searchParams.get('op') || 'get';
   const search = url.searchParams.get('search') || '';
 
@@ -87,7 +90,7 @@ async function handleHkpLookup(url) {
     return new Response('Missing search parameter', { status: 400 });
   }
 
-  const index = await fetchKeyIndex();
+  const index = await fetchKeyIndex(r2PublicUrl);
   const matches = searchKeys(index, search);
 
   if (matches.length === 0) {
@@ -97,7 +100,7 @@ async function handleHkpLookup(url) {
   if (op === 'get') {
     // Fetch the ASCII-armored key from R2.
     const key = matches[0];
-    const keyUrl = R2_PUBLIC_URL + '/keys/' + key.fingerprint + '.asc';
+    const keyUrl = r2PublicUrl + '/keys/' + key.fingerprint + '.asc';
     const keyResp = await fetch(keyUrl);
     if (!keyResp.ok) {
       return new Response('Key not found in storage', { status: 404 });
@@ -157,10 +160,11 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+    const R2_PUBLIC_URL = env.R2_PUBLIC_URL || R2_PUBLIC_URL_DEFAULT;
 
     // HKP keyserver: /keyserver/pks/lookup
     if (path === '/keyserver/pks/lookup' || path === '/pks/lookup') {
-      return handleHkpLookup(url);
+      return handleHkpLookup(url, R2_PUBLIC_URL);
     }
 
     // /install.sh → redirect to GitHub.
