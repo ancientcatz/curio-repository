@@ -309,6 +309,7 @@ jobs:
         env:
           CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
           CURIO_REPO_NAME: ${{ needs.lint.outputs.repo-name }}
+          CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
         run: |
           set -euxo pipefail
           trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
@@ -320,6 +321,7 @@ jobs:
             -w /work \
             -e CURIO_GPG_KEY_ID \
             -e CURIO_REPO_NAME \
+            -e CURIO_R2_PUBLIC_URL \
             "$BUILDER_IMAGE" \
             bash -c '
               if [ -f /work/curio.pub.asc ]; then
