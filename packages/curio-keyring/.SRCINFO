@@ -1,7 +1,7 @@
 pkgbase = curio-keyring
 	pkgdesc = Curio repository keyring (GPG public key for package signing)
 	pkgver = 20261206
-	pkgrel = 2
+	pkgrel = 3
 	url = https://github.com/ancientcatz/curio-repository
 	arch = any
 	license = 0BSD
