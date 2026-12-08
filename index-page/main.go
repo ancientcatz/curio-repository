@@ -851,7 +851,7 @@ func formatStyleTag(tag string, depth int) string {
 func main() {
 	repoName := flag.String("repo", "", "repository name (curio or curio-alpha)")
 	arch := flag.String("arch", "x86_64", "target architecture")
-	r2URL := flag.String("r2-url", "https://pub-16e17398c78d4116b7b9c32824128bc9.r2.dev", "R2 public URL")
+	r2URL := flag.String("r2-url", "https://curio.r2.ancz.eu.org", "R2 public URL")
 	pkgsDir := flag.String("pkgs-dir", "packages", "path to the packages directory for nvchecker")
 	installURL := flag.String("install-url", "https://github.com/ancientcatz/curio-repository/raw/refs/heads/alpha/scripts/install.sh", "URL to the install script")
 	outputFile := flag.String("o", "", "output file (default: stdout)")
