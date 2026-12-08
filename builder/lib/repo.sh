@@ -78,17 +78,19 @@ repo_generate() {
     # Download the existing database from R2 so repo-add can merge
     # new packages into it. This preserves packages from previous
     # publishes that were not rebuilt in this run.
-    local existing_db_url=""
     if [ -n "${CURIO_R2_PUBLIC_URL:-}" ]; then
-        existing_db_url="$CURIO_R2_PUBLIC_URL/$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.tar.gz"
-        if curl -sS -o "$db" "$existing_db_url" 2>/dev/null && [ -s "$db" ]; then
+        local existing_db_url="$CURIO_R2_PUBLIC_URL/$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.tar.gz"
+        local http_code
+        http_code=$(curl -sS -o "$db" -w '%{http_code}' "$existing_db_url" 2>/dev/null || echo "000")
+        if [ "$http_code" = "200" ] && [ -s "$db" ] && \
+           tar tzf "$db" >/dev/null 2>&1; then
             msg2 "downloaded existing database from R2"
-            # Also download .files database.
             curl -sS -o "$dest/$CURIO_REPO_NAME.files.tar.gz" \
                 "$CURIO_R2_PUBLIC_URL/$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files.tar.gz" \
                 2>/dev/null || true
         else
             rm -f "$db"
+            msg2 "no existing database on R2 (HTTP $http_code), starting fresh"
         fi
     fi
 
