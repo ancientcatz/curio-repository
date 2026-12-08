@@ -1,21 +1,21 @@
-name: ci
+##
+##  Curio package build and upload pipeline.
+##
+##  Triggers:
+##    push          to alpha or main when packages/** changes
+##    pull_request  when packages/** changes
+##    workflow_dispatch  with optional `packages` input for manual rebuilds
+##
+##  Only packages whose files changed are built and published.
+##  Builder, config, and script changes do NOT trigger builds.
+##
+##  Jobs:
+##    build   matrix (aarch64, x86_64) — lint + build + test changed packages
+##    upload  publish to R2 + trigger index sync
+##
+##  Naming and structure follow termux-pacman/tur conventions.
 
-# Consolidated CI/CD pipeline for the Curio package repository.
-#
-# Triggers:
-#   push          to alpha or main when packages/** changes
-#   pull_request  when packages/** changes
-#   workflow_dispatch  with optional `packages` input for manual rebuilds
-#
-# Only packages whose files changed are built and published. Builder,
-# config, and script changes do NOT trigger builds.
-#
-# Jobs:
-#   lint          validate changed PKGBUILDs + duplicate check
-#   build         matrix (aarch64, x86_64) — only changed packages
-#   test          integration test per arch
-#   publish       upload to R2 (conditional)
-#   deploy-pages  generate index page and deploy to Cloudflare Pages
+name: Packages
 
 on:
   push:
@@ -33,139 +33,27 @@ on:
         type: string
 
 permissions:
-  contents: write  # for committing pkgrel bumps
-  packages: read   # for pulling the GHCR builder image
+  contents: write
+  packages: read
 
 env:
   BUILDER_IMAGE: ghcr.io/ancientcatz/curio-builder:latest
 
-# Concurrency: cancel in-progress PR runs when a new push arrives.
-# Push and dispatch runs are never cancelled (each gets a unique group).
-# This follows TUR's approach of only cancelling PR runs.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    runs-on: ubuntu-24.04
-    outputs:
-      repo-name: ${{ steps.repo.outputs.name }}
-      should-publish: ${{ steps.publish-check.outputs.should }}
-      changed-packages: ${{ steps.changed.outputs.packages }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Determine repo name from branch
-        id: repo
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            TARGET="${{ github.base_ref }}"
-          else
-            TARGET="${{ github.ref_name }}"
-          fi
-          if [ "$TARGET" = "main" ]; then
-            echo "name=curio" >> "$GITHUB_OUTPUT"
-          else
-            echo "name=curio-alpha" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Check if this is a publish-eligible event
-        id: publish-check
-        run: |
-          EVENT="${{ github.event_name }}"
-          REF="${{ github.ref }}"
-          if { [ "$EVENT" = "push" ] || [ "$EVENT" = "workflow_dispatch" ]; } && \
-             { [ "$REF" = "refs/heads/alpha" ] || [ "$REF" = "refs/heads/main" ]; }; then
-            echo "should=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Detect changed packages
-        id: changed
-        run: |
-          # For workflow_dispatch with explicit package input, use that.
-          PKG_INPUT="${{ inputs.packages || '' }}"
-          if [ -n "$PKG_INPUT" ]; then
-            echo "packages=$PKG_INPUT" >> "$GITHUB_OUTPUT"
-            echo "Changed packages (manual): $PKG_INPUT"
-            exit 0
-          fi
-
-          # For push events, find packages whose files changed.
-          if [ "${{ github.event_name }}" = "push" ]; then
-            BEFORE="${{ github.event.before }}"
-            AFTER="${{ github.event.after }}"
-            # Handle the initial commit or force push.
-            if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-              CHANGED_FILES=$(git ls-files 'packages/*')
-            else
-              CHANGED_FILES=$(git diff --name-only "$BEFORE".."$AFTER" -- packages/ 2>/dev/null || true)
-            fi
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- packages/ 2>/dev/null || true)
-          else
-            # workflow_dispatch without package input: detect changes
-            # from the last commit (same as push).
-            CHANGED_FILES=$(git diff --name-only HEAD~1..HEAD -- packages/ 2>/dev/null || true)
-          fi
-
-          # Extract unique package names from changed file paths.
-          PKGS=$(echo "$CHANGED_FILES" | sed -n 's|^packages/\([^/]*\)/.*|\1|p' | sort -u | tr '\n' ' ' | sed 's/ $//')
-
-          if [ -z "$PKGS" ]; then
-            echo "packages=" >> "$GITHUB_OUTPUT"
-            echo "No packages changed."
-          else
-            echo "packages=$PKGS" >> "$GITHUB_OUTPUT"
-            echo "Changed packages: $PKGS"
-          fi
-
-      - name: Validate changed PKGBUILDs
-        if: steps.changed.outputs.packages != ''
-        run: |
-          bash scripts/dev/lint.sh --packages "${{ steps.changed.outputs.packages }}"
-
-      - name: Bump pkgrel for manually requested packages
-        if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
-        run: |
-          for pkg in ${{ inputs.packages }}; do
-            bash scripts/dev/bump-pkgrel.sh "$pkg"
-          done
-
-      - name: Commit pkgrel bumps
-        if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add packages/
-          git commit -m "chore: bump pkgrel for ${{ inputs.packages }}" || exit 0
-          git push
-
-      - name: Check for duplicate packages in our repos
-        if: steps.changed.outputs.packages != ''
-        env:
-          CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
-        run: |
-          bash scripts/dev/lint.sh --check-duplicates \
-            "${{ steps.repo.outputs.name }}" \
-            aarch64 x86_64 \
-            --packages "${{ steps.changed.outputs.packages }}"
-
   build:
-    needs: lint
-    if: needs.lint.outputs.changed-packages != ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    # Least-privilege: build jobs only need contents:read and packages:read.
-    # GPG signing key is only passed for push/dispatch (trusted events),
-    # never for PRs.
     permissions:
       contents: read
       packages: read
+    outputs:
+      repo-name: ${{ steps.build-info.outputs.repo-name }}
+      should-upload: ${{ steps.build-info.outputs.should-upload }}
+      changed-packages: ${{ steps.build-info.outputs.changed-packages }}
     strategy:
       fail-fast: false
       matrix:
@@ -177,9 +65,98 @@ jobs:
             runner: ubuntu-24.04-arm
             platform: linux/arm64
     steps:
-      - uses: actions/checkout@v7
+      - name: Clone repository
+        uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Gather build summary
+        id: build-info
+        env:
+          MANUAL_INPUT_PACKAGES: ${{ inputs.packages || '' }}
+        run: |
+          set -euo pipefail
+
+          # Determine repo name from branch.
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            TARGET="${{ github.base_ref }}"
+          else
+            TARGET="${{ github.ref_name }}"
+          fi
+          if [ "$TARGET" = "main" ]; then
+            echo "repo-name=curio" >> "$GITHUB_OUTPUT"
+          else
+            echo "repo-name=curio-alpha" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Determine if this is a publish-eligible event.
+          EVENT="${{ github.event_name }}"
+          REF="${{ github.ref }}"
+          if { [ "$EVENT" = "push" ] || [ "$EVENT" = "workflow_dispatch" ]; } && \
+             { [ "$REF" = "refs/heads/alpha" ] || [ "$REF" = "refs/heads/main" ]; }; then
+            echo "should-upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should-upload=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Detect changed packages.
+          PKG_INPUT="${MANUAL_INPUT_PACKAGES:-}"
+          if [ -n "$PKG_INPUT" ]; then
+            echo "changed-packages=$PKG_INPUT" >> "$GITHUB_OUTPUT"
+            echo "Changed packages (manual): $PKG_INPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            BEFORE="${{ github.event.before }}"
+            AFTER="${{ github.event.after }}"
+            if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              CHANGED_FILES=$(git ls-files 'packages/*')
+            else
+              CHANGED_FILES=$(git diff --name-only "$BEFORE".."$AFTER" -- packages/ 2>/dev/null || true)
+            fi
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- packages/ 2>/dev/null || true)
+          else
+            CHANGED_FILES=$(git diff --name-only HEAD~1..HEAD -- packages/ 2>/dev/null || true)
+          fi
+
+          PKGS=$(echo "$CHANGED_FILES" | sed -n 's|^packages/\([^/]*\)/.*|\1|p' | sort -u | tr '\n' ' ' | sed 's/ $//')
+
+          if [ -z "$PKGS" ]; then
+            echo "changed-packages=" >> "$GITHUB_OUTPUT"
+            echo "No packages changed."
+          else
+            echo "changed-packages=$PKGS" >> "$GITHUB_OUTPUT"
+            echo "Changed packages: $PKGS"
+          fi
+
+      - name: Bump pkgrel for manually requested packages
+        if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
+        run: |
+          for pkg in ${{ inputs.packages }}; do
+            bash scripts/dev/bump-pkgrel.sh "$pkg"
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/
+          git commit -m "chore: bump pkgrel for ${{ inputs.packages }}" || exit 0
+          git push
+
+      - name: Lint packages
+        if: steps.build-info.outputs.changed-packages != ''
+        run: |
+          bash scripts/dev/lint.sh --packages "${{ steps.build-info.outputs.changed-packages }}"
+
+      - name: Check for duplicate packages in our repos
+        if: steps.build-info.outputs.changed-packages != ''
+        env:
+          CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+        run: |
+          bash scripts/dev/lint.sh --check-duplicates \
+            "${{ steps.build-info.outputs.repo-name }}" \
+            aarch64 x86_64 \
+            --packages "${{ steps.build-info.outputs.changed-packages }}"
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -188,10 +165,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # GPG key is only written for trusted events (push/dispatch to
-      # alpha or main). PR builds never receive the signing key.
       - name: Write dev GPG key to disk
-        if: needs.lint.outputs.should-publish == 'true'
+        if: steps.build-info.outputs.should-upload == 'true'
         env:
           CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
           CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
@@ -205,21 +180,20 @@ jobs:
             printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio.pub.asc
             chmod 644 /tmp/curio.pub.asc
             sudo chown 1000:1000 /tmp/curio.pub.asc
-            # Also write the public key to the keyring package directory
-            # so the keyring package always ships the latest key.
             if [ -d packages/curio-keyring ]; then
               cp /tmp/curio.pub.asc packages/curio-keyring/curio.pub.asc
             fi
           fi
 
-      - name: Build changed packages in curio-builder image
+      - name: Build changed packages
+        if: steps.build-info.outputs.changed-packages != ''
         env:
           CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
         run: |
           set -euxo pipefail
           sudo chown -R 1000:1000 "$PWD"
 
-          CHANGED_PKGS="${{ needs.lint.outputs.changed-packages }}"
+          CHANGED_PKGS="${{ steps.build-info.outputs.changed-packages }}"
           for pkg in $CHANGED_PKGS; do
             docker run --rm \
               --platform "${{ matrix.platform }}" \
@@ -233,89 +207,25 @@ jobs:
 
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
 
-      - name: Collect build artifacts
-        run: |
-          mkdir -p artifacts/output artifacts/logs artifacts/keys
-          [ -d build/output ] && cp -a build/output/. artifacts/output/ || true
-          [ -d build/logs   ] && cp -a build/logs/.   artifacts/logs/   || true
-          [ -d keys         ] && cp -a keys/.         artifacts/keys/   || true
-          find artifacts -type f | sort
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: build-output-${{ matrix.arch }}
-          path: artifacts/
-          retention-days: 14
-          if-no-files-found: error
-
-  test:
-    needs: [lint, build]
-    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [aarch64, x86_64]
-    env:
-      CURIO_REPO_NAME: ${{ needs.lint.outputs.repo-name }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.ref }}
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Map arch to Docker platform
-        id: platform
-        run: |
-          case "${{ matrix.arch }}" in
-            x86_64)  echo "platform=linux/amd64" >> "$GITHUB_OUTPUT" ;;
-            aarch64) echo "platform=linux/arm64" >> "$GITHUB_OUTPUT" ;;
-          esac
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: build-output-${{ matrix.arch }}
-          path: build
-          run-id: ${{ github.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Stage packages and write pubkey
+      - name: Integration test
+        if: steps.build-info.outputs.changed-packages != ''
         env:
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+          CURIO_REPO_NAME: ${{ steps.build-info.outputs.repo-name }}
+          CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
           CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
         run: |
-          mkdir -p build/output keys
-          if [ -d build/output/output ]; then
-            mv build/output/output/* build/output/ 2>/dev/null || true
-            rmdir build/output/output 2>/dev/null || true
-          fi
-          if [ -d build/keys ]; then
-            cp -a build/keys/. keys/ 2>/dev/null || true
-          fi
+          set -euxo pipefail
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
             printf '%s' "$CURIO_GPG_PUBKEY" | sudo tee "$PWD/curio.pub.asc" > /dev/null
             sudo chmod 644 "$PWD/curio.pub.asc"
             sudo chown 1000:1000 "$PWD/curio.pub.asc"
           fi
           sudo chown -R 1000:1000 "$PWD"
-
-      - name: Integration test
-        env:
-          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
-          CURIO_REPO_NAME: ${{ needs.lint.outputs.repo-name }}
-          CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
-        run: |
-          set -euxo pipefail
           trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
 
           docker run --rm \
-            --platform "${{ steps.platform.outputs.platform }}" \
+            --platform "${{ matrix.platform }}" \
             -v "$PWD:/work" \
             -v /tmp:/tmp \
             -w /work \
@@ -334,27 +244,55 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
           trap - EXIT
 
-      - name: Collect repo metadata
+      - name: Generate build artifacts
+        if: always()
         run: |
+          mkdir -p artifacts/output artifacts/logs artifacts/keys
+          [ -d build/output ] && cp -a build/output/. artifacts/output/ || true
+          [ -d build/logs   ] && cp -a build/logs/.   artifacts/logs/   || true
+          [ -d keys         ] && cp -a keys/.         artifacts/keys/   || true
+          find artifacts -type f | sort
+
+      - name: Collect repo metadata
+        if: steps.build-info.outputs.should-upload == 'true' && steps.build-info.outputs.changed-packages != ''
+        run: |
+          # test-in-container.sh already generated the repo DB during
+          # the integration test step. Collect it into repo-artifacts/
+          # for the upload job.
           mkdir -p repo-artifacts
           [ -d repo ] && cp -a repo/. repo-artifacts/ || true
           [ -d keys ] && cp -a keys/. repo-artifacts/ || true
           find repo-artifacts -type f | sort
 
-      - uses: actions/upload-artifact@v7
+      - name: Store *.pkg.* files
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-output-${{ matrix.arch }}
+          path: artifacts/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Store repo metadata
+        if: steps.build-info.outputs.should-upload == 'true' && steps.build-info.outputs.changed-packages != ''
+        uses: actions/upload-artifact@v7
         with:
           name: repo-metadata-${{ matrix.arch }}
           path: repo-artifacts/
           retention-days: 14
           if-no-files-found: error
 
-  publish:
-    needs: [lint, test]
-    if: needs.lint.outputs.should-publish == 'true'
+  upload:
+    needs: build
+    if: needs.build.outputs.should-upload == 'true' && needs.build.outputs.changed-packages != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+      actions: write
     env:
-      CURIO_REPO_NAME: ${{ needs.lint.outputs.repo-name }}
+      CURIO_REPO_NAME: ${{ needs.build.outputs.repo-name }}
       CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
       CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
       CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
@@ -363,11 +301,10 @@ jobs:
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: auto
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.ref }}
+      - name: Clone repository
+        uses: actions/checkout@v7
 
-      - name: Download per-arch repo metadata
+      - name: Get repo metadata
         uses: actions/download-artifact@v8
         with:
           pattern: repo-metadata-*
@@ -399,10 +336,9 @@ jobs:
         run: |
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
             printf '%s' "$CURIO_GPG_PUBKEY" > repo/curio.pub.asc
-            echo "CURIO_GPG_PUBKEY_FILE=$PWD/repo/curio.pub.asc" >> "$GITHUB_ENV"
           fi
 
-      - name: Sign databases with GPG
+      - name: Import GPG key
         env:
           CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
         run: |
@@ -416,7 +352,15 @@ jobs:
           y
           quit
           EOF
-          for db in repo/*/"$CURIO_REPO_NAME".db.tar.gz repo/*/"$CURIO_REPO_NAME".files.tar.gz; do
+
+      - name: Sign databases with GPG
+        run: |
+          if [ -z "$CURIO_GPG_KEY_ID" ] || ! gpg --list-secret-keys "$CURIO_GPG_KEY_ID" >/dev/null 2>&1; then
+            echo "GPG key not available, skipping database signing"
+            exit 0
+          fi
+          # Sign the bare .db and .files files (no .tar.gz variants).
+          for db in repo/*/"$CURIO_REPO_NAME".db repo/*/"$CURIO_REPO_NAME".files; do
             [ -f "$db" ] || continue
             [ -f "$db.sig" ] && continue
             gpg --batch --yes --detach-sign \
@@ -427,15 +371,13 @@ jobs:
       - name: Verify aws CLI
         run: aws --version
 
-      - name: Publish to R2 (${{ needs.lint.outputs.repo-name }})
+      - name: Uploading packages to R2
         run: |
           echo "Publishing to repo: $CURIO_REPO_NAME"
           ./builder/curio-builder publish
 
       - name: Publish keys to R2 (HKP keyserver)
-        # Only publish keys when the keyring package changed.
-        # This avoids re-uploading the same key on every workflow run.
-        if: contains(needs.lint.outputs.changed-packages, 'curio-keyring')
+        if: contains(needs.build.outputs.changed-packages, 'curio-keyring')
         env:
           CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
           CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
@@ -451,30 +393,25 @@ jobs:
           set -euxo pipefail
           PUBLIC_BASE="$CURIO_R2_PUBLIC_URL/$CURIO_REPO_NAME"
           for arch in aarch64 x86_64; do
-            # Verify the bare .db (what pacman fetches first).
             DB_BARE="$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db"
             echo "Fetching $DB_BARE"
             curl -fsSL -o "/tmp/db.$arch" "$DB_BARE"
             ENTRY_COUNT=$(tar tzf "/tmp/db.$arch" | grep -c '/desc$' || true)
             echo "$arch: $ENTRY_COUNT package entries"
             test "$ENTRY_COUNT" -ge 1
-            # Also verify the .db.tar.gz fallback.
-            curl -fsSL -o /dev/null "$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.tar.gz"
             if [ -n "$CURIO_GPG_KEY_ID" ]; then
               curl -fsSL -o /dev/null "$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.sig"
-              curl -fsSL -o /dev/null "$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.tar.gz.sig"
             fi
           done
 
-  trigger-index-sync:
-    needs: [lint, publish]
-    if: needs.lint.outputs.should-publish == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: write
-    steps:
-      - name: Trigger index-sync workflow
+      - name: Run repo consistency check
+        run: |
+          bash scripts/dev/check-repo.sh \
+            --repo "$CURIO_REPO_NAME" \
+            --arch aarch64 --arch x86_64 || true
+
+      - name: Trigger repo-update (index sync)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh workflow run index-sync.yml --repo ${{ github.repository }}
+          gh workflow run repo-update.yml --repo ${{ github.repository }}

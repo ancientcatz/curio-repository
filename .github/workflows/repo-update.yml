@@ -1,24 +1,19 @@
-name: index-sync
+##
+##  Curio repo update and consistency check.
+##
+##  Runs periodically (every 6 hours) and on manual dispatch.
+##  Performs:
+##    1. Run repo consistency check (check-repo.sh)
+##    2. Run nvchecker to detect upstream version updates
+##    3. Create/update/close GitHub issues for available updates
+##    4. Regenerate index pages from the live R2 repo database
+##    5. Deploy to Cloudflare Pages
+##
+##  Also triggered after a successful package upload (packages.yml).
+##
+##  Naming and structure follow termux-pacman/tur repo-update.yml.
 
-# Unified workflow: nvchecker + index page synchronization.
-#
-# Runs 4x/day and on manual dispatch. Performs:
-#   1. Runs nvchecker to detect upstream version updates
-#   2. Creates/updates/closes GitHub issues for available updates
-#   3. Regenerates index pages from the live R2 repo database
-#   4. Deploys to Cloudflare Pages
-#
-# Index sync is needed after:
-#   - Publishing a new package or version (triggered by ci.yml)
-#   - nvchecker detects a new upstream version (badge update)
-#   - Package deletion (manual trigger)
-#
-# TUR deletion approach: TUR uses a `deleted_<repo>_packages.txt` file
-# on their staging bucket. The downstream `dists` repo reads it and
-# runs `repo-remove`. We follow a simpler approach: the repo database
-# is regenerated from scratch on each publish (repo-add creates a fresh
-# database), so deleted packages are simply not included. Old package
-# archives are pruned by publish_prune_old().
+name: Update repo
 
 on:
   schedule:
@@ -36,12 +31,41 @@ env:
   R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
   INSTALL_URL: https://curio.env.pm/install.sh
 
+concurrency:
+  group: ${{ github.ref_name }}-${{ github.workflow }}
+  cancel-in-progress: true
+
 jobs:
-  sync:
+  check-repo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mismatches: ${{ steps.check.outputs.mismatches }}
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7
+
+      - name: Run repo consistency check
+        id: check
+        run: |
+          set +e
+          bash scripts/dev/check-repo.sh > /tmp/check-repo.log 2>&1
+          EXIT=$?
+          cat /tmp/check-repo.log
+          if [ "$EXIT" -eq 0 ]; then
+            echo "mismatches=0" >> "$GITHUB_OUTPUT"
+          else
+            MISMATCHES=$(grep -c 'MISMATCH' /tmp/check-repo.log || echo "0")
+            echo "mismatches=$MISMATCHES" >> "$GITHUB_OUTPUT"
+          fi
+
+  update-index:
+    needs: check-repo
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - name: Clone repository
+        uses: actions/checkout@v7
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -66,12 +90,10 @@ jobs:
       - name: Install nvchecker
         run: pip install nvchecker
 
-      # --- Step 1: Run nvchecker ---
       - name: Run nvchecker
         id: nvcheck
         run: bash scripts/dev/check-updates.sh
 
-      # --- Step 2: Create or update issues ---
       - name: Create or update issue
         if: steps.nvcheck.outputs.update_count != '0'
         env:
@@ -114,7 +136,6 @@ jobs:
               --comment "All packages are up to date."
           done
 
-      # --- Step 3: Regenerate index pages from live R2 ---
       - name: Generate index pages
         run: |
           for repo in curio-alpha curio; do
@@ -134,7 +155,6 @@ jobs:
               -o "pages/$repo/index.html"
           done
 
-      # --- Step 4: Deploy to Cloudflare Pages ---
       - name: Create Pages project if it does not exist
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.R2_API_TOKEN }}
@@ -152,3 +172,11 @@ jobs:
             --project-name curio \
             --branch main \
             --commit-dirty=true
+
+      - name: Verify index matches R2 database
+        run: |
+          # After deploying, re-run the consistency check to confirm
+          # the index now matches the database. This catches stale
+          # deploys where Cloudflare Pages caching delays propagation.
+          sleep 10
+          bash scripts/dev/check-repo.sh || true

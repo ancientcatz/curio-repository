@@ -18,8 +18,8 @@
 
 pkgname=arm-none-eabi-binutils
 pkgver=2.47
-pkgrel=3
-pkgdesc="A set of programs to assemble and manipulate binary and object files for the ARM EABI (bare-metal) target"
+pkgrel=4
+pkgdesc="GNU Binutils for the arm-none-eabi bare-metal target (cross-assembler, cross-linker, cross-binutils)"
 arch=('x86_64' 'aarch64' 'arm' 'i686')
 url="https://www.gnu.org/software/binutils/"
 license=('GPL-3.0-or-later')
@@ -134,9 +134,18 @@ build() {
 # package(): stage into $pkgdir.
 #
 # make install creates hard links between $PREFIX/bin/arm-none-eabi-as
-# and $PREFIX/arm-none-eabi/bin/as (same inode). These are broken into
-# independent copies in package() because Android cannot create hard
-# links during pacman extraction.
+# and $PREFIX/arm-none-eabi/bin/as (same inode). makepkg/tar preserves
+# them as hard-link entries in the .pkg.tar.* archive.
+#
+# PROBLEM: pacman extraction on Termux/Android fails to recreate hard
+# links on the userdata filesystem (FUSE/sdcardfs do not support them
+# reliably). Every hard-linked binary emits a "Can't create" warning
+# and the file is left missing, so the installed package is unusable.
+#
+# FIX: break every hard link after `make install` by copying each
+# affected file to a temporary path on the same filesystem (so mv is
+# atomic) and moving it back. This gives each binary a unique inode,
+# and tar/makepkg then stores them as regular file entries.
 
 package() {
     cd "$srcdir/binutils-$pkgver"
@@ -145,18 +154,36 @@ package() {
 
     make DESTDIR="$pkgdir" install
 
-    # Drop files the host binutils package already owns.
+    # Drop files the host binutils package already owns. Without this,
+    # pacman -U fails with "exists in filesystem (owned by binutils)".
+    #   lib/bfd-plugins/  host binutils ships its own libdep.so
+    #   share/info/       info pages; we built --disable-nls, so the
+    #                     dir is mostly empty, but make install makes
+    #                     it anyway
+    #   share/locale/     i18n; should not exist with --disable-nls,
+    #                     removed defensively
     rm -rf "$pkgdir$prefix/lib/bfd-plugins"
     rm -rf "$pkgdir$prefix/share/info"
     rm -rf "$pkgdir$prefix/share/locale"
 
-    # Replace hard links with copies. make install creates hard links
-    # between $PREFIX/bin/arm-none-eabi-* and $PREFIX/arm-none-eabi/bin/*.
-    # On Android, hard links cannot be created by non-root users during
-    # pacman extraction, causing "Can't create" warnings and missing
-    # binaries. Use cp --remove-destination to break each hard link
-    # while preserving file content.
-    find "$pkgdir$prefix" -type f -links +1 -exec cp --remove-destination {} {} \;
+    # Break hard links created by make install.
+    #
+    # find -type f -links +1 finds every regular file with a link count
+    # greater than 1 (i.e. hard-linked to something else). For each, we
+    # copy it to a temp file in the same directory and atomically move
+    # it back over the original. The result is a fresh inode for each
+    # path, so makepkg/tar stores them as independent regular files.
+    #
+    # This is the same problem TUR's gcc packages solve with their
+    # "avoid-hard-link-install" patches; we solve it generically here.
+    find "$pkgdir$prefix" -type f -links +1 -print0 | \
+        while IFS= read -r -d '' f; do
+            local tmpdir
+            tmpdir="$(mktemp -d "$(dirname "$f")/.breaklink.XXXXXX")"
+            cp -a "$f" "$tmpdir/copy"
+            mv -f "$tmpdir/copy" "$f"
+            rmdir "$tmpdir" 2>/dev/null || true
+        done
 
     # Smoke-test the just-installed as. Its only runtime dep is libc,
     # so running it from $pkgdir is safe.

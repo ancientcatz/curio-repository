@@ -245,7 +245,7 @@ echo "lint: checking duplicates against $REPO_NAME..."
 DUPLICATES_FOUND=0
 
 for arch in "${ARCHES[@]}"; do
-    DB_URL="$PUBLIC_URL/$REPO_NAME/$arch/$REPO_NAME.db.tar.gz"
+    DB_URL="$PUBLIC_URL/$REPO_NAME/$arch/$REPO_NAME.db"
     echo "  fetching $DB_URL..."
 
     HTTP_CODE=$(curl -sS -o /tmp/curio-lint-db.tar.gz -w '%{http_code}' "$DB_URL" || true)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Inside-container entry point for the integration test workflow.
-# Invoked by .github/workflows/ci.yml as:
+# Invoked by .github/workflows/packages.yml as:
 #   docker run ... ghcr.io/ancientcatz/curio-builder:latest \
 #     bash scripts/dev/test-in-container.sh <arch>
 #
@@ -51,15 +51,16 @@ pacman -Sy
 
 # 4. Detect which packages are in the local repo.
 # Parse the %NAME% field from each desc file in the repo database.
+# We publish the bare .db form (no .db.tar.gz variant).
 PKG_NAMES=""
 while IFS= read -r desc_path; do
     [ -z "$desc_path" ] && continue
-    name="$(tar xOf "repo/$ARCH/$REPO_NAME.db.tar.gz" "$desc_path" 2>/dev/null | \
+    name="$(tar xOf "repo/$ARCH/$REPO_NAME.db" "$desc_path" 2>/dev/null | \
         awk '/^%NAME%$/{getline; print; exit}')"
     if [ -n "$name" ]; then
         PKG_NAMES="$PKG_NAMES $name"
     fi
-done < <(tar tzf "repo/$ARCH/$REPO_NAME.db.tar.gz" 2>/dev/null | grep '/desc$' | sort -u)
+done < <(tar tzf "repo/$ARCH/$REPO_NAME.db" 2>/dev/null | grep '/desc$' | sort -u)
 
 if [ -z "$PKG_NAMES" ]; then
     echo "ERROR: no packages found in repo database" >&2

@@ -3,12 +3,14 @@
 # Upload order is chosen to keep the public repo consistent at all times:
 #   1. Remove old package versions (only keep latest)
 #   2. Upload new package archives + .sig files
-#   3. Upload .files.tar.gz + .files (bare) + .sig files
-#   4. Upload .db.tar.gz + .db (bare) + .sig files (must be last)
+#   3. Upload .files + .sig files
+#   4. Upload .db + .sig files (must be last)
 #
-# The bare .db and .files files (without .tar.gz extension) are uploaded
-# because pacman fetches <repo>.db first and only falls back to
-# <repo>.db.tar.gz if that 404s. Without the bare form, pacman -Sy fails.
+# We only publish the BARE .db and .files forms (no .db.tar.gz / .files.tar.gz).
+# This matches TUR's layout. pacman fetches <repo>.db first and only falls
+# back to <repo>.db.tar.gz if that 404s; since we publish the bare form,
+# there is no need for the .tar.gz variant, and keeping only one copy
+# avoids the mismatch bugs that come with publishing both.
 #
 # The pubkey (curio.pub.asc) is NOT uploaded to the repo. The keyring
 # is distributed as the curio-keyring package, following the same
@@ -162,45 +164,37 @@ publish_arch() {
         fi
     done
 
-    # 3. .files.tar.gz + bare .files + .sig files.
-    local files_tar="$src/$CURIO_REPO_NAME.files.tar.gz"
-    if [ -f "$files_tar" ]; then
-        publish_put "$files_tar" \
-            "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files.tar.gz" \
-            "$meta_cache" || return 1
-        # Bare .files (same content, no .tar.gz extension).
-        publish_put "$files_tar" \
+    # 3. .files (bare) + .sig.
+    local files_bare="$src/$CURIO_REPO_NAME.files"
+    if [ -f "$files_bare" ]; then
+        publish_put "$files_bare" \
             "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files" \
             "$meta_cache" || return 1
-        if [ -f "$files_tar.sig" ]; then
-            publish_put "$files_tar.sig" \
-                "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files.tar.gz.sig" \
-                "$meta_cache" || return 1
-            publish_put "$files_tar.sig" \
+        if [ -f "$files_bare.sig" ]; then
+            publish_put "$files_bare.sig" \
                 "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files.sig" \
                 "$meta_cache" || return 1
         fi
+        # Remove stale .files.tar.gz objects from previous publishes
+        # so we do not leave two competing copies on R2.
+        publish_delete "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files.tar.gz"
+        publish_delete "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.files.tar.gz.sig"
     fi
 
-    # 4. .db.tar.gz + bare .db + .sig files (must be last).
-    local db_tar="$src/$CURIO_REPO_NAME.db.tar.gz"
-    if [ -f "$db_tar" ]; then
-        publish_put "$db_tar" \
-            "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.tar.gz" \
-            "$meta_cache" || return 1
-        # Bare .db (same content, no .tar.gz extension).
-        # pacman fetches <repo>.db first; without this, pacman -Sy fails.
-        publish_put "$db_tar" \
+    # 4. .db (bare) + .sig (must be last).
+    local db_bare="$src/$CURIO_REPO_NAME.db"
+    if [ -f "$db_bare" ]; then
+        publish_put "$db_bare" \
             "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db" \
             "$meta_cache" || return 1
-        if [ -f "$db_tar.sig" ]; then
-            publish_put "$db_tar.sig" \
-                "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.tar.gz.sig" \
-                "$meta_cache" || return 1
-            publish_put "$db_tar.sig" \
+        if [ -f "$db_bare.sig" ]; then
+            publish_put "$db_bare.sig" \
                 "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.sig" \
                 "$meta_cache" || return 1
         fi
+        # Remove stale .db.tar.gz objects from previous publishes.
+        publish_delete "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.tar.gz"
+        publish_delete "$CURIO_REPO_NAME/$arch/$CURIO_REPO_NAME.db.tar.gz.sig"
     fi
 }
 
@@ -218,10 +212,8 @@ publish_verify_object() {
 
 publish_verify_arch() {
     local arch="$1"
-    # Verify the bare .db (what pacman fetches first).
+    # Verify the bare .db (the only form we publish now).
     publish_verify_object "$arch" "$CURIO_REPO_NAME.db" || return 1
-    # Verify the .db.tar.gz (fallback).
-    publish_verify_object "$arch" "$CURIO_REPO_NAME.db.tar.gz" || return 1
 }
 
 publish_all() {

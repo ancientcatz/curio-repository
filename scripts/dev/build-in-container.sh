@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Inside-container entry point for the build workflow.
-# Invoked by .github/workflows/ci.yml as:
+# Invoked by .github/workflows/packages.yml as:
 #   docker run ... ghcr.io/ancientcatz/curio-builder:latest \
 #     bash scripts/dev/build-in-container.sh <arch> <build-cmd...>
 #

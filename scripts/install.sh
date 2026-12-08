@@ -103,29 +103,44 @@ for repo_name in $AVAILABLE_REPOS; do
     fi
 done
 
-# --- Step 5: Receive GPG key ---------------------------------------
+# --- Step 5: Receive GPG key via HKP --------------------------------
 #
-# Try pacman-key --recv-key via HKP first. If it fails (IPv6 routing,
-# network issues, etc.), fall back to direct HTTPS download and
-# manual import via pacman-key --add.
+# pacman-key --recv-key takes the key ID as a positional argument
+# and the keyserver via --keyserver. GPG's dirmngr uses the hkps://
+# scheme (not https://) and auto-appends /pks/lookup.
+#
+# FALLBACK: some Termux/Android environments cannot reach the HKP
+# keyserver through dirmngr ("No route to host" errors caused by
+# DNS/TLS/IPv6 quirks on mobile networks), even though the same URL
+# works from a desktop curl. When that happens, download the key
+# directly with curl and import it with pacman-key --add. This is the
+# same approach Arch's own archlinux-keyring-install uses.
 
 msg "Receiving GPG key $GPG_KEY_ID..."
 
-if pacman-key --recv-key "$GPG_KEY_ID" --keyserver "hkps://$CURIO_DOMAIN"; then
-    msg2 "Key received via HKP keyserver."
+KEY_RECEIVED=false
+if pacman-key --recv-key "$GPG_KEY_ID" --keyserver "hkps://$CURIO_DOMAIN" 2>/tmp/curio-recvkey.log; then
+    KEY_RECEIVED=true
+    msg2 "Key received via HKP."
 else
-    msg2 "HKP failed, falling back to direct HTTPS download..."
-    KEY_FILE="$PREFIX/tmp/curio-key.asc"
-    if ! curl -fsSL -o "$KEY_FILE" "https://$CURIO_DOMAIN/pks/lookup?op=get&search=0x${GPG_KEY_ID}"; then
-        die "Could not download GPG key from https://$CURIO_DOMAIN"
+    err "HKP recv failed (dirmngr log follows):"
+    sed 's/^/    /' /tmp/curio-recvkey.log >&2 || true
+    msg2 "Falling back to direct curl + pacman-key --add..."
+    KEY_URL="https://$CURIO_DOMAIN/pks/lookup?op=get&options=mr&search=0x$GPG_KEY_ID"
+    if curl -fsSL --max-time 30 "$KEY_URL" -o /tmp/curio-key.asc; then
+        if pacman-key --add /tmp/curio-key.asc; then
+            KEY_RECEIVED=true
+            msg2 "Key imported via curl fallback."
+        else
+            err "pacman-key --add rejected the downloaded key."
+        fi
+        rm -f /tmp/curio-key.asc
+    else
+        err "curl fallback also failed: $KEY_URL"
     fi
-    if ! pacman-key --add "$KEY_FILE"; then
-        rm -f "$KEY_FILE"
-        die "Could not import GPG key."
-    fi
-    rm -f "$KEY_FILE"
-    msg2 "Key received via direct download."
 fi
+
+[ "$KEY_RECEIVED" = "true" ] || die "Key reception failed. Manual recovery:\n  curl -fsSL 'https://$CURIO_DOMAIN/pks/lookup?op=get&options=mr&search=0x$GPG_KEY_ID' | pacman-key --add -"
 
 # --- Step 6: Locally sign the key -----------------------------------
 
