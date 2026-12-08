@@ -49,26 +49,41 @@ fi
 # 3. Synchronize the repository database.
 pacman -Sy
 
-# 4. Detect which packages are in the local repo.
-# Parse the %NAME% field from each desc file in the repo database.
+# 4. Detect which packages are in the local repo AND have their
+# .pkg.tar.* file present locally.
+#
+# The repo DB is merged with the existing R2 database (see
+# repo_generate in builder/lib/repo.sh), so it may contain entries
+# for packages that were NOT built in this run — their .pkg.tar.*
+# files exist on R2 but not in the local /work/repo/$ARCH/ directory.
+# Installing those would fail with "Could not open file".
+#
+# We only test packages whose .pkg.tar.* archive is present locally.
+# Parse the %NAME% and %FILENAME% fields from each desc file.
 # We publish the bare .db form (no .db.tar.gz variant).
 PKG_NAMES=""
 while IFS= read -r desc_path; do
     [ -z "$desc_path" ] && continue
-    name="$(tar xOf "repo/$ARCH/$REPO_NAME.db" "$desc_path" 2>/dev/null | \
-        awk '/^%NAME%$/{getline; print; exit}')"
-    if [ -n "$name" ]; then
+    desc_content="$(tar xOf "repo/$ARCH/$REPO_NAME.db" "$desc_path" 2>/dev/null)"
+    [ -z "$desc_content" ] && continue
+    name="$(echo "$desc_content" | awk '/^%NAME%$/{getline; print; exit}')"
+    filename="$(echo "$desc_content" | awk '/^%FILENAME%$/{getline; print; exit}')"
+    [ -z "$name" ] || [ -z "$filename" ] && continue
+    # Only include packages whose .pkg.tar.* file exists locally.
+    if [ -f "repo/$ARCH/$filename" ]; then
         PKG_NAMES="$PKG_NAMES $name"
+    else
+        echo "--- skipping $name (file $filename not built in this run, only on R2) ---"
     fi
 done < <(tar tzf "repo/$ARCH/$REPO_NAME.db" 2>/dev/null | grep '/desc$' | sort -u)
 
 if [ -z "$PKG_NAMES" ]; then
-    echo "ERROR: no packages found in repo database" >&2
+    echo "ERROR: no locally-built packages found in repo database" >&2
     exit 1
 fi
 
 PKG_COUNT=$(echo "$PKG_NAMES" | wc -w)
-echo "--- found $PKG_COUNT package(s) in repo ---"
+echo "--- found $PKG_COUNT locally-built package(s) to test ---"
 
 # 5. Search and show info for each package.
 for pkg in $PKG_NAMES; do
