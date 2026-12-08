@@ -1,7 +1,7 @@
 pkgbase = arm-none-eabi-binutils
 	pkgdesc = A set of programs to assemble and manipulate binary and object files for the ARM EABI (bare-metal) target
 	pkgver = 2.47
-	pkgrel = 2
+	pkgrel = 3
 	url = https://www.gnu.org/software/binutils/
 	arch = x86_64
 	arch = aarch64

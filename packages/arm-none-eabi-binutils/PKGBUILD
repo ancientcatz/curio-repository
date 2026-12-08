@@ -18,7 +18,7 @@
 
 pkgname=arm-none-eabi-binutils
 pkgver=2.47
-pkgrel=2
+pkgrel=3
 pkgdesc="A set of programs to assemble and manipulate binary and object files for the ARM EABI (bare-metal) target"
 arch=('x86_64' 'aarch64' 'arm' 'i686')
 url="https://www.gnu.org/software/binutils/"
