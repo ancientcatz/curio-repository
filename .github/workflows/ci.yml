@@ -464,95 +464,14 @@ jobs:
             fi
           done
 
-  deploy-pages:
+  trigger-index-sync:
     needs: [lint, publish]
     if: needs.lint.outputs.should-publish == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      deployments: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.ref }}
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.23'
-
-      # Cache the compiled Go binary. The cache key is based on the
-      # hash of all Go source files and go.mod/go.sum. The binary is
-      # recompiled only when the source or dependencies change.
-      # Unrelated repository changes do not invalidate the cache.
-      - name: Cache Go binary
-        id: go-cache
-        uses: actions/cache@v4
-        with:
-          path: index-page/curio-index
-          key: curio-index-${{ runner.os }}-${{ hashFiles('index-page/*.go', 'index-page/go.mod', 'index-page/go.sum') }}
-          restore-keys: |
-            curio-index-${{ runner.os }}-
-
-      - name: Compile Go binary
-        if: steps.go-cache.outputs.cache-hit != 'true'
-        run: |
-          cd index-page
-          go build -o curio-index .
-
-      - name: Install nvchecker
-        run: pip install nvchecker
-
-      - name: Generate index pages
+      - name: Trigger index-sync workflow
         env:
-          R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
-          INSTALL_URL: ${{ vars.CURIO_PAGES_URL || 'https://curio.env.pm/install.sh' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Use the cached or freshly compiled binary.
-          REPO_NAME="${{ needs.lint.outputs.repo-name }}"
-
-          index-page/curio-index \
-            -repo "$REPO_NAME" \
-            -arch x86_64 \
-            -r2-url "$R2_PUBLIC_URL" \
-            -pkgs-dir packages \
-            -install-url "$INSTALL_URL" \
-            -o "pages/$REPO_NAME/index.html"
-
-          OTHER_REPO=""
-          if [ "$REPO_NAME" = "curio-alpha" ]; then
-            OTHER_REPO="curio"
-          elif [ "$REPO_NAME" = "curio" ]; then
-            OTHER_REPO="curio-alpha"
-          fi
-          if [ -n "$OTHER_REPO" ]; then
-            HTTP=$(curl -sS -o /dev/null -w '%{http_code}' \
-              "$R2_PUBLIC_URL/$OTHER_REPO/x86_64/$OTHER_REPO.db.tar.gz" || true)
-            if [ "$HTTP" = "200" ]; then
-              index-page/curio-index \
-                -repo "$OTHER_REPO" \
-                -arch x86_64 \
-                -r2-url "$R2_PUBLIC_URL" \
-                -pkgs-dir packages \
-                -install-url "$INSTALL_URL" \
-                -o "pages/$OTHER_REPO/index.html"
-            fi
-          fi
-
-      - name: Create Pages project if it does not exist
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-        run: |
-          npx wrangler pages project create curio \
-            --production-branch main 2>/dev/null || true
-
-      - name: Deploy to Cloudflare Pages
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-        run: |
-          npx wrangler pages deploy pages \
-            --project-name curio \
-            --branch main
+          gh workflow run index-sync.yml --repo ${{ github.repository }} \
+            --ref ${{ github.ref_name }}

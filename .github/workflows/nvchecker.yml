@@ -75,3 +75,12 @@ jobs:
               --comment "All packages are up to date."
             echo "Closed issue #$issue"
           done
+
+      - name: Trigger index-sync
+        # Always regenerate the index page after nvchecker runs,
+        # so update-available badges are current.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run index-sync.yml --repo ${{ github.repository }} \
+            --ref ${{ github.ref_name }}
