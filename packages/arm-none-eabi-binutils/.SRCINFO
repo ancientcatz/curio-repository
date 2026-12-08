@@ -18,4 +18,5 @@ pkgbase = arm-none-eabi-binutils
 	makedepends = file
 	makedepends = binutils
 	makedepends = bsdtar
-	pkgname = arm-none-eabi-binutils
+
+pkgname = arm-none-eabi-binutils
