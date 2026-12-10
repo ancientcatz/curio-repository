@@ -75,12 +75,9 @@ build_one() {
     # --skippgpcheck: do not require validpgpkeys (dev env).
     # -f: overwrite existing package files.
     # --holdver: never bump pkgver (we set it in PKGBUILD).
-    # --sign: produce a detached .sig next to each package archive.
-    #         Requires GPGKEY to point at an imported key.
+    # No --sign: packages are signed in the upload job with gpg --detach-sign,
+    # following the termux-pacman pattern (detached .sig sidecar files).
     local makepkg_args=(--syncdeps --noconfirm --skippgpcheck -f --holdver)
-    if [ -n "${CURIO_GPG_KEY_ID:-}" ]; then
-        makepkg_args+=(--sign --key "$CURIO_GPG_KEY_ID")
-    fi
     # Allow caller to inject --check to run test() / check().
     local extra=("$@")
 

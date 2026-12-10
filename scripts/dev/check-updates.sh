@@ -28,7 +28,7 @@ for pkgdir in "$CURIO_ROOT"/packages/*/; do
     tmp_json="$(mktemp)"
     cp "$pkgdir/.nvchecker.toml" "$tmp_toml"
 
-    nvchecker -c "$tmp_toml" -j -l ERROR 2>/dev/null > "$tmp_json" || true
+    nvchecker -c "$tmp_toml" -j -l error 2>/dev/null > "$tmp_json" || true
 
     # Parse JSON output using python3.
     upstream_ver="$(python3 -c "

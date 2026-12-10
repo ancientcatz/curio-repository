@@ -220,7 +220,7 @@ if [ "${#ARCHES[@]}" -eq 0 ]; then
     exit 2
 fi
 
-PUBLIC_URL="${CURIO_R2_PUBLIC_URL:-https://curio.r2.ancz.eu.org}"
+PUBLIC_URL="${CURIO_R2_PUBLIC_URL:?CURIO_R2_PUBLIC_URL not set}"
 
 # Collect our packages: name -> full version (pkgver-pkgrel).
 declare -A OUR_PKGS

@@ -55,7 +55,7 @@ Global options (before the command):
 
 Environment variables CURIO_* override config/curio.conf.
 
-Source: https://github.com/cestrenium/curio
+Source: https://github.com/ancientcatz/curio-repository
 EOF
 }
 

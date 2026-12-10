@@ -12,3 +12,6 @@
 .ghenv
 *.log
 index-page/curio-index
+
+# Generated index pages (only created during deploy)
+pages/curio*/index.html

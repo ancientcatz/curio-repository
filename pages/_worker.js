@@ -14,10 +14,9 @@
 //   GET /keyserver/pks/lookup?op=index&search=<query>
 //     → Returns key index info from R2 keys/index.json
 
-// R2 public URL. Read from Cloudflare Pages environment variable
-// at request time (env is available in the fetch handler).
-// Falls back to the production domain.
-const R2_PUBLIC_URL_DEFAULT = 'https://curio.r2.ancz.eu.org';
+// R2 public URL. MUST be set via the R2_PUBLIC_URL environment variable
+// in Cloudflare Pages settings. No hardcoded fallback — if missing, the
+// worker returns an error.
 const INSTALL_SCRIPT_URL = 'https://github.com/ancientcatz/curio-repository/raw/refs/heads/alpha/scripts/install.sh';
 
 const REPO_NAMES = ['curio', 'curio-alpha'];
@@ -160,7 +159,10 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
-    const R2_PUBLIC_URL = env.R2_PUBLIC_URL || R2_PUBLIC_URL_DEFAULT;
+    const R2_PUBLIC_URL = env.R2_PUBLIC_URL;
+    if (!R2_PUBLIC_URL) {
+      return new Response('R2_PUBLIC_URL environment variable not set', { status: 500 });
+    }
 
     // HKP keyserver: /keyserver/pks/lookup
     if (path === '/keyserver/pks/lookup' || path === '/pks/lookup') {

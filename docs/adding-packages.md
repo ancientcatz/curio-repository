@@ -27,7 +27,7 @@ verifies required metadata. It does not require makepkg or docker:
 
 ## 4. Push to the implementation branch
 
-The `validate` workflow runs automatically on push to `feat/curio-builder`
+The `validate` workflow runs automatically on push to `alpha`
 when files under `packages/`, `builder/`, or `config/` change. The
 `build` workflow also fires; it builds inside
 `termux/termux-docker-pacman` and uploads the package archives as a
@@ -51,10 +51,10 @@ gh workflow run test.yml -f run_id=<build-run-id>
 Publish is manual. After a build run succeeds:
 
 ```
-gh workflow run publish.yml --ref feat/curio-builder -f run_id=<build-run-id>
+gh workflow run publish.yml --ref alpha -f run_id=<build-run-id>
 ```
 
-The `--ref feat/curio-builder` is required during development because
+The `--ref alpha` is required during development because
 the repository default branch is `docs/sessions` (an orphan notes
 branch that does not contain the builder). Once `main` becomes the
 default branch and holds the implementation, `--ref` can be dropped.

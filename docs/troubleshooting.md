@@ -90,11 +90,11 @@ publish) artifact exists.
 ## `publish.yml` cannot find `./builder/curio-builder`
 
 The publish workflow ran against the default branch (`docs/sessions`)
-rather than `feat/curio-builder`. The orphan notes branch does not
-contain the builder. Trigger with `--ref feat/curio-builder`:
+rather than `alpha`. The orphan notes branch does not
+contain the builder. Trigger with `--ref alpha`:
 
 ```
-gh workflow run publish.yml --ref feat/curio-builder -f run_id=<id>
+gh workflow run publish.yml --ref alpha -f run_id=<id>
 ```
 
 This requirement goes away once `main` holds the implementation and

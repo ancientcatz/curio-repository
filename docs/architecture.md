@@ -91,7 +91,7 @@ downloads the repo-metadata artifact from that run, and publishes.
 ```
 validate.yml                build.yml                test.yml              publish.yml
   on: push/PR                 on: push                  workflow_call         workflow_dispatch
-  to packages/,               to feat/curio-builder     from build.yml
+  to packages/,               to alpha     from build.yml
   builder/                    or workflow_dispatch      workflow_dispatch
   runs: check                 runs: docker build        runs: docker test     runs: aws-cli sync
                               calls test.yml            uploads repo-metadata downloads repo-metadata

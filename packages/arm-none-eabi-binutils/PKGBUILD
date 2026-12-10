@@ -18,18 +18,20 @@
 
 pkgname=arm-none-eabi-binutils
 pkgver=2.47
-pkgrel=4
-pkgdesc="GNU Binutils for the arm-none-eabi bare-metal target (cross-assembler, cross-linker, cross-binutils)"
+pkgrel=14
+pkgdesc="GNU assembler, linker, and binary utilities for ARM Cortex-R/M bare-metal targets"
 arch=('x86_64' 'aarch64' 'arm' 'i686')
 url="https://www.gnu.org/software/binutils/"
 license=('GPL-3.0-or-later')
 groups=()
 
-# Same runtime deps as Termux's own binutils.
-depends=('libc++' 'zlib' 'zstd')
+# Runtime deps. flex provides libfl.so which arm-none-eabi-ar and
+# other tools link against at runtime (not just build time).
+depends=('libc++' 'zlib' 'zstd' 'flex')
 
-# Only what the build actually needs. texinfo is left out (see header).
-makedepends=('clang' 'make' 'bison' 'flex' 'file' 'binutils' 'bsdtar')
+# Build-only deps. flex is in depends (needed at runtime for libfl.so).
+# texinfo is left out (see header).
+makedepends=('clang' 'make' 'bison' 'file' 'binutils' 'bsdtar')
 
 # No conflicts: nothing else in Termux ships arm-none-eabi-* binaries.
 # The host binutils package only provides x86_64/aarch64 tools. We do
@@ -152,7 +154,17 @@ package() {
 
     local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
 
-    make DESTDIR="$pkgdir" install
+    # make install creates hard links between $PREFIX/bin/arm-none-eabi-as
+    # and $PREFIX/arm-none-eabi/bin/as (same inode). We try to prevent
+    # this with NO_INSTALL_HARDLINKS=1 (used by git, works for any
+    # Makefile that respects it), then break any remaining hard links
+    # as a fallback.
+    #
+    # Termux's official build system (termux_step_massage.sh) rejects
+    # packages with hard links entirely. We follow the same principle:
+    # break them all, then verify none remain.
+
+    NO_INSTALL_HARDLINKS=1 make DESTDIR="$pkgdir" install
 
     # Drop files the host binutils package already owns. Without this,
     # pacman -U fails with "exists in filesystem (owned by binutils)".
@@ -168,14 +180,15 @@ package() {
 
     # Break hard links created by make install.
     #
-    # find -type f -links +1 finds every regular file with a link count
-    # greater than 1 (i.e. hard-linked to something else). For each, we
-    # copy it to a temp file in the same directory and atomically move
-    # it back over the original. The result is a fresh inode for each
-    # path, so makepkg/tar stores them as independent regular files.
+    # NO_INSTALL_HARDLINKS=1 above may not be respected by all Makefiles,
+    # so we also break hard links manually as a fallback. For each file
+    # with a link count > 1, we copy it to a temp file in the same
+    # directory and atomically move it back over the original. This
+    # gives each binary a unique inode.
     #
     # This is the same problem TUR's gcc packages solve with their
-    # "avoid-hard-link-install" patches; we solve it generically here.
+    # "avoid-hard-link-install" patches, and the same approach Termux's
+    # termux_step_massage.sh uses for glibc packages.
     find "$pkgdir$prefix" -type f -links +1 -print0 | \
         while IFS= read -r -d '' f; do
             local tmpdir
@@ -184,6 +197,15 @@ package() {
             mv -f "$tmpdir/copy" "$f"
             rmdir "$tmpdir" 2>/dev/null || true
         done
+
+    # Verify no hard links remain (termux_step_massage.sh principle).
+    local hardlinks
+    hardlinks="$(find "$pkgdir" -type f -links +1)"
+    if [ -n "$hardlinks" ]; then
+        error "Package still contains hard links after breaking:"
+        echo "$hardlinks" >&2
+        return 1
+    fi
 
     # Smoke-test the just-installed as. Its only runtime dep is libc,
     # so running it from $pkgdir is safe.

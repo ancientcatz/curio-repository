@@ -1,7 +1,7 @@
 pkgbase = arm-none-eabi-binutils
-	pkgdesc = GNU Binutils for the arm-none-eabi bare-metal target (cross-assembler, cross-linker, cross-binutils)
+	pkgdesc = GNU assembler, linker, and binary utilities for ARM Cortex-R/M bare-metal targets
 	pkgver = 2.47
-	pkgrel = 4
+	pkgrel = 14
 	url = https://www.gnu.org/software/binutils/
 	arch = x86_64
 	arch = aarch64
@@ -11,12 +11,14 @@ pkgbase = arm-none-eabi-binutils
 	depends = libc++
 	depends = zlib
 	depends = zstd
+	depends = flex
 	makedepends = clang
 	makedepends = make
 	makedepends = bison
-	makedepends = flex
 	makedepends = file
 	makedepends = binutils
 	makedepends = bsdtar
+	source = https://sourceware.org/pub/binutils/releases/binutils-2.47.tar.xz
+	sha256sums = 154ab23b60070e8f27013c22977f1129425d67d1e8acd6e13010e617811e4cff
 
 pkgname = arm-none-eabi-binutils

@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# merge-repo.sh: merge staged packages into the public R2 repo.
+#
+# This script implements the decoupled publish pipeline:
+#   1. List packages in the R2 staging prefix (staging/<repo>/<arch>/)
+#   2. Download them to a local working directory
+#   3. Download the existing public .db from R2
+#   4. Run repo-add to merge new packages into the database
+#   5. Sign packages + database with gpg --detach-sign
+#   6. Upload everything to the public R2 prefix
+#   7. Prune old package versions
+#   8. Delete staging objects
+#   9. Write DEPLOYED_SHA for change detection
+#
+# Environment variables:
+#   CURIO_R2_BUCKET     — R2 bucket name
+#   CURIO_R2_ENDPOINT   — R2 S3 endpoint URL
+#   CURIO_R2_PUBLIC_URL — R2 public URL (for downloading existing db)
+#   CURIO_REPO_NAME     — repository name (curio or curio-alpha)
+#   CURIO_GPG_KEY_ID    — GPG key ID for signing
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION
+#
+# Usage:
+#   bash scripts/dev/merge-repo.sh [--repo <name>] [--arch <arch>...]
+#   If no --arch is given, processes all arches (aarch64 x86_64).
+
+set -euo pipefail
+
+CURIO_ROOT="${CURIO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
+
+# --- Parse args ---
+REPO_NAME="${CURIO_REPO_NAME:-curio-alpha}"
+ARCHES=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo) REPO_NAME="$2"; shift 2 ;;
+        --arch) ARCHES="$ARCHES $2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+[ -z "$ARCHES" ] && ARCHES="aarch64 x86_64"
+
+# --- Config ---
+BUCKET="${CURIO_R2_BUCKET:?CURIO_R2_BUCKET not set}"
+ENDPOINT="${CURIO_R2_ENDPOINT:?CURIO_R2_ENDPOINT not set}"
+PUBLIC_URL="${CURIO_R2_PUBLIC_URL:?CURIO_R2_PUBLIC_URL not set}"
+KEY_ID="${CURIO_GPG_KEY_ID:-}"
+PKGEXT=".pkg.tar.xz"
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+# --- Helpers ---
+msg()    { printf '==> %s\n' "$*"; }
+msg2()   { printf '  -> %s\n' "$*"; }
+warning(){ printf '==> WARNING: %s\n' "$*" >&2; }
+error()  { printf '==> ERROR: %s\n' "$*" >&2; }
+die()    { error "$*"; exit 1; }
+
+s3_list() {
+    # List objects under a prefix. Returns keys, one per line.
+    local prefix="$1"
+    aws s3api list-objects-v2 \
+        --endpoint-url "$ENDPOINT" \
+        --bucket "$BUCKET" \
+        --prefix "$prefix" \
+        --query 'Contents[].Key' \
+        --output text 2>/dev/null | tr '\t' '\n' | sort -u
+}
+
+s3_download() {
+    # Download an object to a local path.
+    local key="$1" dest="$2"
+    aws s3api get-object \
+        --endpoint-url "$ENDPOINT" \
+        --bucket "$BUCKET" \
+        --key "$key" \
+        "$dest" >/dev/null 2>&1
+}
+
+s3_upload() {
+    # Upload a local file to an R2 key with cache control.
+    local local_file="$1" key="$2" cache="$3"
+    aws s3api put-object \
+        --endpoint-url "$ENDPOINT" \
+        --bucket "$BUCKET" \
+        --key "$key" \
+        --body "$local_file" \
+        --cache-control "$cache" \
+        >/dev/null 2>&1
+}
+
+s3_delete() {
+    # Delete an object.
+    local key="$1"
+    aws s3api delete-object \
+        --endpoint-url "$ENDPOINT" \
+        --bucket "$BUCKET" \
+        --key "$key" \
+        >/dev/null 2>&1 || true
+}
+
+sign_file() {
+    # Sign a file with gpg --detach-sign if a key is available.
+    local file="$1"
+    [ -z "$KEY_ID" ] && return 0
+    [ -f "$file.sig" ] && return 0
+    gpg --batch --yes --detach-sign --no-armor \
+        --local-user "$KEY_ID" \
+        --output "$file.sig" "$file" 2>/dev/null
+}
+
+# --- Per-arch merge ---
+merge_arch() {
+    local arch="$1"
+    local staging_prefix="staging/$REPO_NAME/$arch/"
+    local public_prefix="$REPO_NAME/$arch/"
+    local archdir="$WORKDIR/$arch"
+    mkdir -p "$archdir"
+
+    msg "Processing $REPO_NAME/$arch"
+
+    # 1. List staging objects.
+    local staging_keys
+    staging_keys="$(s3_list "$staging_prefix")"
+    if [ -z "$staging_keys" ]; then
+        msg2 "no staged packages"
+        return 0
+    fi
+
+    # 2. Download staged packages.
+    local key base count=0
+    while IFS= read -r key; do
+        [ -z "$key" ] && continue
+        base="$(basename "$key")"
+        s3_download "$key" "$archdir/$base"
+        msg2 "downloaded $base from staging"
+        count=$((count + 1))
+    done <<< "$staging_keys"
+    msg2 "$count package(s) from staging"
+
+    # 3. Download existing public database (for merge).
+    local db_file="$archdir/$REPO_NAME.db"
+    local files_file="$archdir/$REPO_NAME.files"
+    local db_tar="$archdir/$REPO_NAME.db.tar.gz"
+    local files_tar="$archdir/$REPO_NAME.files.tar.gz"
+    local http_code
+    http_code=$(curl -sS -o "$db_tar" -w '%{http_code}' \
+        "$PUBLIC_URL/$REPO_NAME/$arch/$REPO_NAME.db" 2>/dev/null || echo "000")
+    if [ "$http_code" = "200" ] && [ -s "$db_tar" ] && \
+       tar tzf "$db_tar" >/dev/null 2>&1; then
+        msg2 "downloaded existing database from R2"
+        curl -sS -o "$files_tar" \
+            "$PUBLIC_URL/$REPO_NAME/$arch/$REPO_NAME.files" \
+            2>/dev/null || true
+    else
+        rm -f "$db_tar" "$files_tar"
+        msg2 "no existing database (HTTP $http_code), starting fresh"
+    fi
+
+    # 4. Run repo-add to merge (no --sign, plain like termux-pacman).
+    local pkgs=()
+    shopt -s nullglob
+    for f in "$archdir"/*"$PKGEXT"; do
+        pkgs+=("$f")
+    done
+    shopt -u nullglob
+
+    if [ "${#pkgs[@]}" -eq 0 ]; then
+        msg2 "no packages to add"
+        return 0
+    fi
+
+    msg2 "repo-add: ${#pkgs[@]} package(s)"
+    rm -f "$db_tar.sig" "$files_tar.sig" "$db_file" "$files_file"
+    if ! repo-add "$db_tar" "${pkgs[@]}"; then
+        die "repo-add failed for $arch"
+    fi
+
+    # Rename to bare .db / .files.
+    mv -f "$db_tar" "$db_file"
+    mv -f "$files_tar" "$files_file"
+
+    # 5. Sign packages and databases.
+    if [ -n "$KEY_ID" ]; then
+        msg2 "signing packages and database"
+        for f in "$archdir"/*"$PKGEXT"; do
+            sign_file "$f"
+        done
+        sign_file "$db_file"
+        sign_file "$files_file"
+    fi
+
+    # 6. Upload to public prefix.
+    local pkg_cache="public, max-age=86400"
+    local meta_cache="no-cache, no-store, max-age=0, must-revalidate"
+
+    for f in "$archdir"/*"$PKGEXT"; do
+        base="$(basename "$f")"
+        s3_upload "$f" "$public_prefix$base" "$pkg_cache"
+        [ -f "$f.sig" ] && s3_upload "$f.sig" "$public_prefix$base.sig" "$pkg_cache"
+        msg2 "published $base"
+    done
+
+    s3_upload "$db_file" "$public_prefix$REPO_NAME.db" "$meta_cache"
+    s3_upload "$files_file" "$public_prefix$REPO_NAME.files" "$meta_cache"
+    [ -f "$db_file.sig" ] && s3_upload "$db_file.sig" "$public_prefix$REPO_NAME.db.sig" "$meta_cache"
+    [ -f "$files_file.sig" ] && s3_upload "$files_file.sig" "$public_prefix$REPO_NAME.files.sig" "$meta_cache"
+    msg2 "database published"
+
+    # 7. Prune old package versions (same pkgname, different version).
+    local existing_keys
+    existing_keys="$(s3_list "$public_prefix")"
+    if [ -n "$existing_keys" ]; then
+        # Build set of current package filenames.
+        declare -A current_files
+        for f in "$archdir"/*"$PKGEXT"; do
+            current_files["$(basename "$f")"]=1
+        done
+        # Delete old versions not in current set.
+        while IFS= read -r key; do
+            [ -z "$key" ] && continue
+            base="$(basename "$key")"
+            case "$base" in
+                *"$PKGEXT"|*"$PKGEXT.sig")
+                    if [ -z "${current_files[$base]:-}" ] && \
+                       [ -z "${current_files[${base%.sig}]:-}" ]; then
+                        s3_delete "$key"
+                        msg2 "pruned old: $base"
+                    fi
+                    ;;
+            esac
+        done <<< "$existing_keys"
+    fi
+
+    # 8. Delete staging objects.
+    while IFS= read -r key; do
+        [ -z "$key" ] && continue
+        s3_delete "$key"
+    done <<< "$staging_keys"
+    msg2 "staging cleaned"
+
+    # 9. Coverage gate: verify every staged package has a .sig on public.
+    for f in "$archdir"/*"$PKGEXT"; do
+        base="$(basename "$f")"
+        local sig_key="$public_prefix$base.sig"
+        local sig_http
+        sig_http=$(curl -sS -o /dev/null -w '%{http_code}' \
+            "$PUBLIC_URL/$REPO_NAME/$arch/$base.sig" 2>/dev/null || echo "000")
+        if [ "$sig_http" != "200" ] && [ -n "$KEY_ID" ]; then
+            warning "coverage gate: $base.sig not found on R2 (HTTP $sig_http)"
+        fi
+    done
+}
+
+# --- Main ---
+msg "Merging staging into public repo: $REPO_NAME"
+
+if ! command -v repo-add >/dev/null 2>&1; then
+    die "repo-add not found on PATH. Install pacman or use pacman-actions."
+fi
+
+if ! command -v aws >/dev/null 2>&1; then
+    die "aws CLI not found. Install with: pip install awscli"
+fi
+
+if [ -n "$KEY_ID" ]; then
+    if ! gpg --list-secret-keys "$KEY_ID" >/dev/null 2>&1; then
+        warning "GPG key $KEY_ID not in keyring — packages will be unsigned"
+        KEY_ID=""
+    fi
+fi
+
+local_rc=0
+for arch in $ARCHES; do
+    if ! merge_arch "$arch"; then
+        error "merge failed for $arch"
+        local_rc=1
+    fi
+done
+
+# Write DEPLOYED_SHA to R2 for change detection.
+if [ -n "${GITHUB_SHA:-}" ]; then
+    sha_file="$WORKDIR/deployed_sha.txt"
+    printf '%s\n' "$GITHUB_SHA" > "$sha_file"
+    s3_upload "$sha_file" "$REPO_NAME/DEPLOYED_SHA" \
+        "no-cache, no-store, max-age=0, must-revalidate"
+    msg2 "DEPLOYED_SHA written: $GITHUB_SHA"
+fi
+
+if [ "$local_rc" -eq 0 ]; then
+    msg "Merge complete."
+else
+    die "Merge completed with errors."
+fi

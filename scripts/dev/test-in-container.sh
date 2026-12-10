@@ -20,13 +20,14 @@ CONF="$PREFIX/etc/pacman.conf"
 # xz-utils (which provides liblzma).
 pacman -Syu --noconfirm --overwrite "*" bsdtar xz-utils
 
-# Import the repo public key into the pacman keyring if signing is
-# enabled.
+# Import the repo public key into the pacman keyring if available.
+# SigLevel is always Optional during testing — packages are unsigned
+# at this stage (signing happens in the upload job with gpg --detach-sign,
+# not during makepkg). Requiring signatures here would fail the test.
 SIGLEVEL="Optional"
 if [ -n "${CURIO_GPG_KEY_ID:-}" ] && [ -f /tmp/curio.pub.asc ]; then
     pacman-key --add /tmp/curio.pub.asc
     pacman-key --lsign-key "$CURIO_GPG_KEY_ID"
-    SIGLEVEL="PackageRequired DatabaseOptional"
 fi
 
 # 1. Generate repository metadata for the target arch.

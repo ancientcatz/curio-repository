@@ -10,7 +10,7 @@
 # Build (native, multi-arch manifest):
 #   docker buildx build \
 #     --platform linux/amd64,linux/arm64 \
-#     -t ghcr.io/cestrenium/curio-builder:latest \
+#     -t ghcr.io/ancientcatz/curio-builder:latest \
 #     --push \
 #     -f image/Dockerfile .
 #

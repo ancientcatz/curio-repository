@@ -1,0 +1,46 @@
+#!/bin/sh
+# pre-commit hook: enforce correct file permissions.
+#
+# Regular files must be 0644 (non-executable).
+# Only .sh files and builder/curio-builder may be 0755 (executable).
+#
+# This hook auto-fixes wrong modes in the index before commit.
+# To install after cloning:
+#   git config core.hooksPath .githooks
+
+fixed=0
+
+# Get all staged files (added or modified, not deleted).
+for file in $(git diff --cached --name-only --diff-filter=AM); do
+    [ -f "$file" ] || continue
+
+    # Get the new mode from the staged diff (field 2 of raw output).
+    # Format: :OLD_MODE NEW_MODE OLD_SHA NEW_SHA STATUS FILENAME
+    new_mode=$(git diff --cached --raw -- "$file" | awk '{print $2}')
+    [ -z "$new_mode" ] && continue
+
+    case "$file" in
+        *.sh|builder/curio-builder)
+            # Should be executable (100755).
+            if [ "$new_mode" = "100644" ]; then
+                git update-index --chmod=+x "$file"
+                echo "pre-commit: fixed $file (0644 -> 0755)" >&2
+                fixed=1
+            fi
+            ;;
+        *)
+            # Should NOT be executable (100644).
+            if [ "$new_mode" = "100755" ]; then
+                git update-index --chmod=-x "$file"
+                echo "pre-commit: fixed $file (0755 -> 0644)" >&2
+                fixed=1
+            fi
+            ;;
+    esac
+done
+
+if [ "$fixed" = "1" ]; then
+    echo "pre-commit: file permissions auto-fixed." >&2
+fi
+
+exit 0

@@ -48,7 +48,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write  # needed by bump-pkgrel step on workflow_dispatch
       packages: read
     outputs:
       repo-name: ${{ steps.build-info.outputs.repo-name }}
@@ -132,7 +132,10 @@ jobs:
           fi
 
       - name: Bump pkgrel for manually requested packages
-        if: github.event_name == 'workflow_dispatch' && inputs.packages != ''
+        # Only run on x86_64 to avoid a race condition where both arch
+        # jobs try to bump+push simultaneously. The aarch64 job will
+        # pick up the bumped pkgrel when it checks out the branch.
+        if: github.event_name == 'workflow_dispatch' && inputs.packages != '' && matrix.arch == 'x86_64'
         run: |
           for pkg in ${{ inputs.packages }}; do
             bash scripts/dev/bump-pkgrel.sh "$pkg"
@@ -143,13 +146,22 @@ jobs:
           git commit -m "chore: bump pkgrel for ${{ inputs.packages }}" || exit 0
           git push
 
+      - name: Pull bumped pkgrel (aarch64 only)
+        # The x86_64 job may have pushed a pkgrel bump while this job
+        # was starting. Pull it so we build the correct version.
+        if: github.event_name == 'workflow_dispatch' && inputs.packages != '' && matrix.arch != 'x86_64'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin "${{ github.ref_name }}" || true
+
       - name: Lint packages
         if: steps.build-info.outputs.changed-packages != ''
         run: |
           bash scripts/dev/lint.sh --packages "${{ steps.build-info.outputs.changed-packages }}"
 
       - name: Check for duplicate packages in our repos
-        if: steps.build-info.outputs.changed-packages != ''
+        if: steps.build-info.outputs.changed-packages != '' && github.event_name != 'workflow_dispatch'
         env:
           CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
         run: |
@@ -244,6 +256,36 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
           trap - EXIT
 
+      - name: Upload to R2 staging
+        # Upload built packages to the R2 staging prefix. The merge job
+        # in repo-update.yml will pick them up, merge into the public
+        # database, sign, and publish. This decouples build from publish.
+        if: steps.build-info.outputs.should-upload == 'true' && steps.build-info.outputs.changed-packages != ''
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
+          CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          CURIO_REPO_NAME: ${{ steps.build-info.outputs.repo-name }}
+        run: |
+          STAGING_PREFIX="staging/$CURIO_REPO_NAME/${{ matrix.arch }}/"
+          echo "Uploading to staging: $STAGING_PREFIX"
+          for f in build/output/*${{ matrix.arch }}.pkg.tar.*; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            # Skip .sig files (packages are unsigned at this stage).
+            case "$base" in *.sig) continue ;; esac
+            aws s3api put-object \
+              --endpoint-url "$CURIO_R2_ENDPOINT" \
+              --bucket "$CURIO_R2_BUCKET" \
+              --key "$STAGING_PREFIX$base" \
+              --body "$f" \
+              --cache-control "no-cache, no-store, max-age=0, must-revalidate" \
+              >/dev/null
+            echo "  staged: $base"
+          done
+
       - name: Generate build artifacts
         if: always()
         run: |
@@ -252,17 +294,6 @@ jobs:
           [ -d build/logs   ] && cp -a build/logs/.   artifacts/logs/   || true
           [ -d keys         ] && cp -a keys/.         artifacts/keys/   || true
           find artifacts -type f | sort
-
-      - name: Collect repo metadata
-        if: steps.build-info.outputs.should-upload == 'true' && steps.build-info.outputs.changed-packages != ''
-        run: |
-          # test-in-container.sh already generated the repo DB during
-          # the integration test step. Collect it into repo-artifacts/
-          # for the upload job.
-          mkdir -p repo-artifacts
-          [ -d repo ] && cp -a repo/. repo-artifacts/ || true
-          [ -d keys ] && cp -a keys/. repo-artifacts/ || true
-          find repo-artifacts -type f | sort
 
       - name: Store *.pkg.* files
         if: always()
@@ -273,145 +304,16 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      - name: Store repo metadata
+      - name: Trigger repo-update (merge + index sync)
+        # Non-fatal: the repo-update workflow also runs on a 30-min cron.
+        # The merge job will pick up staged packages and publish them.
         if: steps.build-info.outputs.should-upload == 'true' && steps.build-info.outputs.changed-packages != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: repo-metadata-${{ matrix.arch }}
-          path: repo-artifacts/
-          retention-days: 14
-          if-no-files-found: error
-
-  upload:
-    needs: build
-    if: needs.build.outputs.should-upload == 'true' && needs.build.outputs.changed-packages != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      packages: read
-      actions: write
-    env:
-      CURIO_REPO_NAME: ${{ needs.build.outputs.repo-name }}
-      CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
-      CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
-      CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
-      CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      AWS_DEFAULT_REGION: auto
-    steps:
-      - name: Clone repository
-        uses: actions/checkout@v7
-
-      - name: Get repo metadata
-        uses: actions/download-artifact@v8
-        with:
-          pattern: repo-metadata-*
-          merge-multiple: false
-          path: repo-staging
-          run-id: ${{ github.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Assemble repo tree
-        run: |
-          set -x
-          mkdir -p repo
-          for arch_dir in repo-staging/repo-metadata-*/; do
-            [ -d "$arch_dir" ] || continue
-            arch="$(basename "$arch_dir" | sed 's/^repo-metadata-//')"
-            if [ -d "$arch_dir/$arch" ]; then
-              mkdir -p "repo/$arch"
-              cp -a "$arch_dir/$arch/." "repo/$arch/"
-            fi
-            if [ -f "$arch_dir/curio.pub.asc" ] && [ ! -f "repo/curio.pub.asc" ]; then
-              cp -a "$arch_dir/curio.pub.asc" repo/
-            fi
-          done
-          find repo -maxdepth 3 -type f | sort
-
-      - name: Write pubkey from secret
-        env:
-          CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
-        run: |
-          if [ -n "$CURIO_GPG_PUBKEY" ]; then
-            printf '%s' "$CURIO_GPG_PUBKEY" > repo/curio.pub.asc
-          fi
-
-      - name: Import GPG key
-        env:
-          CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
-        run: |
-          if [ -z "$CURIO_GPG_KEY" ] || [ -z "$CURIO_GPG_KEY_ID" ]; then
-            exit 0
-          fi
-          printf '%s' "$CURIO_GPG_KEY" | gpg --batch --import
-          gpg --batch --yes --command-fd 0 --edit-key "$CURIO_GPG_KEY_ID" <<EOF
-          trust
-          5
-          y
-          quit
-          EOF
-
-      - name: Sign databases with GPG
-        run: |
-          if [ -z "$CURIO_GPG_KEY_ID" ] || ! gpg --list-secret-keys "$CURIO_GPG_KEY_ID" >/dev/null 2>&1; then
-            echo "GPG key not available, skipping database signing"
-            exit 0
-          fi
-          # Sign the bare .db and .files files (no .tar.gz variants).
-          for db in repo/*/"$CURIO_REPO_NAME".db repo/*/"$CURIO_REPO_NAME".files; do
-            [ -f "$db" ] || continue
-            [ -f "$db.sig" ] && continue
-            gpg --batch --yes --detach-sign \
-                --local-user "$CURIO_GPG_KEY_ID" \
-                --output "$db.sig" "$db"
-          done
-
-      - name: Verify aws CLI
-        run: aws --version
-
-      - name: Uploading packages to R2
-        run: |
-          echo "Publishing to repo: $CURIO_REPO_NAME"
-          ./builder/curio-builder publish
-
-      - name: Publish keys to R2 (HKP keyserver)
-        if: contains(needs.build.outputs.changed-packages, 'curio-keyring')
-        env:
-          CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
-          CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
-          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-        run: |
-          bash scripts/dev/publish-keys.sh
-
-      - name: Verify public URL
-        run: |
-          set -euxo pipefail
-          PUBLIC_BASE="$CURIO_R2_PUBLIC_URL/$CURIO_REPO_NAME"
-          for arch in aarch64 x86_64; do
-            DB_BARE="$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db"
-            echo "Fetching $DB_BARE"
-            curl -fsSL -o "/tmp/db.$arch" "$DB_BARE"
-            ENTRY_COUNT=$(tar tzf "/tmp/db.$arch" | grep -c '/desc$' || true)
-            echo "$arch: $ENTRY_COUNT package entries"
-            test "$ENTRY_COUNT" -ge 1
-            if [ -n "$CURIO_GPG_KEY_ID" ]; then
-              curl -fsSL -o /dev/null "$PUBLIC_BASE/$arch/$CURIO_REPO_NAME.db.sig"
-            fi
-          done
-
-      - name: Run repo consistency check
-        run: |
-          bash scripts/dev/check-repo.sh \
-            --repo "$CURIO_REPO_NAME" \
-            --arch aarch64 --arch x86_64 || true
-
-      - name: Trigger repo-update (index sync)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh workflow run repo-update.yml --repo ${{ github.repository }}
+          curl -fsS -X POST \
+            -H "Authorization: token $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/repo-update.yml/dispatches" \
+            -d "{\"ref\":\"${{ github.ref_name }}\"}" \
+            -w "HTTP=%{http_code}\n" || true

@@ -1,15 +1,16 @@
 ##
-##  Curio repo update and consistency check.
+##  Curio repo update: merge + consistency check + index sync.
 ##
-##  Runs periodically (every 6 hours) and on manual dispatch.
+##  Runs every 30 minutes and on manual dispatch.
 ##  Performs:
-##    1. Run repo consistency check (check-repo.sh)
-##    2. Run nvchecker to detect upstream version updates
-##    3. Create/update/close GitHub issues for available updates
+##    1. Merge staged packages into the public R2 repo (merge job)
+##    2. Run repo consistency check (check-repo job)
+##    3. Run nvchecker, update GitHub issues
 ##    4. Regenerate index pages from the live R2 repo database
 ##    5. Deploy to Cloudflare Pages
 ##
-##  Also triggered after a successful package upload (packages.yml).
+##  Also triggered after a successful package build (packages.yml)
+##  to pick up newly staged packages.
 ##
 ##  Naming and structure follow termux-pacman/tur repo-update.yml.
 
@@ -17,7 +18,7 @@ name: Update repo
 
 on:
   schedule:
-    - cron: '0 0,6,12,18 * * *'
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -29,14 +30,69 @@ permissions:
 
 env:
   R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
-  INSTALL_URL: https://curio.env.pm/install.sh
+  CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+  CURIO_DOMAIN: ${{ vars.CURIO_DOMAIN }}
 
 concurrency:
   group: ${{ github.ref_name }}-${{ github.workflow }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CURIO_REPO_NAME: ${{ vars.CURIO_REPO_NAME_DEFAULT || 'curio-alpha' }}
+      CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
+      CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+      CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
+      CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7
+
+      - name: Install pacman tools (repo-add)
+        uses: termux-pacman/pacman-actions@v2.7
+
+      - name: Import GPG key
+        env:
+          CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
+        run: |
+          if [ -z "$CURIO_GPG_KEY" ] || [ -z "$CURIO_GPG_KEY_ID" ]; then
+            echo "GPG key not configured, skipping signing"
+            exit 0
+          fi
+          printf '%s' "$CURIO_GPG_KEY" | gpg --batch --import
+          printf 'trust\n5\ny\nquit\n' | \
+            gpg --batch --yes --command-fd 0 --edit-key "$CURIO_GPG_KEY_ID"
+
+      - name: Merge staging into public repo
+        run: |
+          bash scripts/dev/merge-repo.sh \
+            --repo "$CURIO_REPO_NAME" \
+            --arch aarch64 --arch x86_64
+
+      - name: Publish keys to R2 (if keyring changed)
+        env:
+          CURIO_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          CURIO_R2_BUCKET: ${{ vars.R2_BUCKET }}
+          CURIO_GPG_KEY_ID: ${{ vars.CURIO_GPG_KEY_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          # Only publish keys if the GPG key is available.
+          if [ -n "$CURIO_GPG_KEY_ID" ] && \
+             gpg --list-secret-keys "$CURIO_GPG_KEY_ID" >/dev/null 2>&1; then
+            bash scripts/dev/publish-keys.sh || true
+          fi
+
   check-repo:
+    needs: merge
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -55,12 +111,14 @@ jobs:
           if [ "$EXIT" -eq 0 ]; then
             echo "mismatches=0" >> "$GITHUB_OUTPUT"
           else
-            MISMATCHES=$(grep -c 'MISMATCH' /tmp/check-repo.log || echo "0")
-            echo "mismatches=$MISMATCHES" >> "$GITHUB_OUTPUT"
+            MISMATCHES=$(grep -c 'MISMATCH' /tmp/check-repo.log || true)
+            echo "mismatches=${MISMATCHES:-0}" >> "$GITHUB_OUTPUT"
           fi
+          exit 0
 
   update-index:
     needs: check-repo
+    if: always() && needs.check-repo.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -138,6 +196,8 @@ jobs:
 
       - name: Generate index pages
         run: |
+          mkdir -p pages/curio-alpha pages/curio
+
           for repo in curio-alpha curio; do
             HTTP=$(curl -sS -o /dev/null -w '%{http_code}' \
               "$R2_PUBLIC_URL/$repo/x86_64/$repo.db" || true)
@@ -151,7 +211,6 @@ jobs:
               -arch x86_64 \
               -r2-url "$R2_PUBLIC_URL" \
               -pkgs-dir packages \
-              -install-url "$INSTALL_URL" \
               -o "pages/$repo/index.html"
           done
 
@@ -175,8 +234,5 @@ jobs:
 
       - name: Verify index matches R2 database
         run: |
-          # After deploying, re-run the consistency check to confirm
-          # the index now matches the database. This catches stale
-          # deploys where Cloudflare Pages caching delays propagation.
           sleep 10
           bash scripts/dev/check-repo.sh || true

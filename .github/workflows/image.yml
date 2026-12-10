@@ -1,7 +1,7 @@
 name: image
 
 # Build and publish the Curio builder Docker image to GitHub Container
-# Registry (GHCR) under the cestrenium namespace. Supports x86_64 and
+# Registry (GHCR) under the ancientcatz namespace. Supports x86_64 and
 # aarch64 via a multi-arch manifest built with docker buildx.
 #
 # The image extends termux/termux-docker-pacman:latest with host-tool
@@ -10,7 +10,7 @@ name: image
 
 on:
   push:
-    branches: [feat/curio-builder-image]
+    branches: [alpha, main]
     paths:
       - 'image/**'
       - '.github/workflows/image.yml'

@@ -53,18 +53,43 @@ esac
 
 msg2 "Termux confirmed (PREFIX=$PREFIX, ARCH=$ARCH)"
 
+# Termux does not have /tmp at the root by default. Ensure TMPDIR
+# points to $PREFIX/tmp so mktemp creates files in the right place.
+TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+export TMPDIR
+mkdir -p "$TMPDIR" 2>/dev/null || true
+
 # --- Step 2: Confirm ------------------------------------------------
+#
+# When piped (curl | sh), stdin is the script itself, so read must
+# use /dev/tty. If /dev/tty is unavailable (CI, no terminal), default
+# to proceeding. Set CURIO_ASSUME_YES=1 to skip the prompt entirely.
 
 msg "This script will:"
 msg2 "  - Detect and add Curio repositories to pacman.conf"
 msg2 "  - Receive and sign the GPG key via HKP keyserver"
 msg2 "  - Synchronize package databases"
-printf 'Proceed? [Y/n] '
-read -r ANSWER
-case "$ANSWER" in
-    ''|[Yy]*) ;;
-    *) die "Aborted." ;;
-esac
+
+# Default: show the confirmation prompt.
+# Set CURIO_ASSUME_YES=1 to skip it (non-interactive installs).
+if [ "${CURIO_ASSUME_YES:-0}" != "1" ]; then
+    printf 'Proceed? [Y/n] '
+    if [ -t 0 ]; then
+        # stdin is a terminal (direct run, not piped)
+        read -r ANSWER
+    elif [ -c /dev/tty ] && { read -r ANSWER < /dev/tty; } 2>/dev/null; then
+        # stdin is piped but /dev/tty is available (curl | sh in a terminal)
+        :
+    else
+        # no tty available (CI, background, etc.) — proceed with default
+        ANSWER="y"
+        printf 'y\n'
+    fi
+    case "$ANSWER" in
+        ''|[Yy]*) ;;
+        *) die "Aborted." ;;
+    esac
+fi
 
 # --- Step 3: Detect available repos ---------------------------------
 
@@ -119,28 +144,37 @@ done
 msg "Receiving GPG key $GPG_KEY_ID..."
 
 KEY_RECEIVED=false
-if pacman-key --recv-key "$GPG_KEY_ID" --keyserver "hkps://$CURIO_DOMAIN" 2>/tmp/curio-recvkey.log; then
+RECVKEY_LOG="$(mktemp "$TMPDIR/curio-recvkey.XXXXXX")"
+if pacman-key --recv-key "$GPG_KEY_ID" --keyserver "hkps://$CURIO_DOMAIN" 2>"$RECVKEY_LOG"; then
     KEY_RECEIVED=true
     msg2 "Key received via HKP."
 else
     err "HKP recv failed (dirmngr log follows):"
-    sed 's/^/    /' /tmp/curio-recvkey.log >&2 || true
+    sed 's/^/    /' "$RECVKEY_LOG" >&2 || true
     msg2 "Falling back to direct curl + pacman-key --add..."
     KEY_URL="https://$CURIO_DOMAIN/pks/lookup?op=get&options=mr&search=0x$GPG_KEY_ID"
-    if curl -fsSL --max-time 30 "$KEY_URL" -o /tmp/curio-key.asc; then
-        if pacman-key --add /tmp/curio-key.asc; then
+    KEY_FILE="$(mktemp "$TMPDIR/curio-key.XXXXXX.asc")"
+    if curl -fsSL --max-time 30 "$KEY_URL" -o "$KEY_FILE"; then
+        if pacman-key --add "$KEY_FILE"; then
             KEY_RECEIVED=true
             msg2 "Key imported via curl fallback."
         else
             err "pacman-key --add rejected the downloaded key."
         fi
-        rm -f /tmp/curio-key.asc
+        rm -f "$KEY_FILE"
     else
         err "curl fallback also failed: $KEY_URL"
+        rm -f "$KEY_FILE"
     fi
 fi
+rm -f "$RECVKEY_LOG"
 
-[ "$KEY_RECEIVED" = "true" ] || die "Key reception failed. Manual recovery:\n  curl -fsSL 'https://$CURIO_DOMAIN/pks/lookup?op=get&options=mr&search=0x$GPG_KEY_ID' | pacman-key --add -"
+[ "$KEY_RECEIVED" = "true" ] || die "Key reception failed. Manual recovery:"
+if [ "$KEY_RECEIVED" != "true" ]; then
+    printf '  curl -fsSL %s/pks/lookup?op=get&options=mr&search=0x%s | pacman-key --add -\n' \
+        "$CURIO_DOMAIN" "$GPG_KEY_ID" >&2
+    exit 1
+fi
 
 # --- Step 6: Locally sign the key -----------------------------------
 
