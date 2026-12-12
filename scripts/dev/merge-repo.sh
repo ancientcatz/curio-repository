@@ -49,6 +49,9 @@ PKGEXT=".pkg.tar.xz"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
+# Track staging keys across all arches for cleanup on failure.
+STAGING_KEYS_ALL=""
+
 # --- Helpers ---
 msg()    { printf '==> %s\n' "$*"; }
 msg2()   { printf '  -> %s\n' "$*"; }
@@ -240,16 +243,46 @@ merge_arch() {
     msg2 "staging cleaned"
 
     # 9. Coverage gate: verify every staged package has a .sig on public.
-    for f in "$archdir"/*"$PKGEXT"; do
-        base="$(basename "$f")"
-        local sig_key="$public_prefix$base.sig"
-        local sig_http
-        sig_http=$(curl -sS -o /dev/null -w '%{http_code}' \
-            "$PUBLIC_URL/$REPO_NAME/$arch/$base.sig" 2>/dev/null || echo "000")
-        if [ "$sig_http" != "200" ] && [ -n "$KEY_ID" ]; then
-            warning "coverage gate: $base.sig not found on R2 (HTTP $sig_http)"
+    if [ -n "$KEY_ID" ]; then
+        for f in "$archdir"/*"$PKGEXT"; do
+            base="$(basename "$f")"
+            sig_http=$(curl -sS -o /dev/null -w '%{http_code}' \
+                "$PUBLIC_URL/$REPO_NAME/$arch/$base.sig" 2>/dev/null || echo "000")
+            if [ "$sig_http" != "200" ]; then
+                warning "coverage gate: $base.sig not found on R2 (HTTP $sig_http)"
+            fi
+        done
+    fi
+
+    # 10. Coverage gate: verify database has an entry for every PKGBUILD.
+    local expected="" actual=""
+    if [ -d "$CURIO_ROOT/packages" ]; then
+        for pkgdir in "$CURIO_ROOT"/packages/*/; do
+            [ -f "$pkgdir/PKGBUILD" ] || continue
+            local pname pver prel
+            pname=$(bash -c ". '$pkgdir/PKGBUILD'; echo \$pkgname" 2>/dev/null)
+            pver=$(bash -c ". '$pkgdir/PKGBUILD'; echo \$pkgver" 2>/dev/null)
+            prel=$(bash -c ". '$pkgdir/PKGBUILD'; echo \$pkgrel" 2>/dev/null)
+            [ -n "$pname" ] && expected="$expected$pname $pver-$prel\n"
+        done
+    fi
+    # Read actual entries from the database we just generated.
+    while IFS= read -r desc_path; do
+        [ -z "$desc_path" ] && continue
+        local dname dver
+        dname=$(tar xOf "$db_file" "$desc_path" 2>/dev/null | awk '/^%NAME%$/{getline;print;exit}')
+        dver=$(tar xOf "$db_file" "$desc_path" 2>/dev/null | awk '/^%VERSION%$/{getline;print;exit}')
+        [ -n "$dname" ] && actual="$actual$dname $dver\n"
+    done < <(tar tzf "$db_file" 2>/dev/null | grep '/desc$' | sort -u)
+    if [ -n "$expected" ] && [ -n "$actual" ]; then
+        local exp_file="$WORKDIR/expected.tsv" act_file="$WORKDIR/actual.tsv"
+        printf '%b' "$expected" | sort > "$exp_file"
+        printf '%b' "$actual" | sort > "$act_file"
+        if ! diff -q "$exp_file" "$act_file" >/dev/null 2>&1; then
+            warning "coverage gate: database entries do not match PKGBUILDs"
+            diff -u "$exp_file" "$act_file" >&2 || true
         fi
-    done
+    fi
 }
 
 # --- Main ---
@@ -270,6 +303,9 @@ if [ -n "$KEY_ID" ]; then
     fi
 fi
 
+# Fail-fast: process all arches, but track failures.
+# Don't publish DEPLOYED_SHA if any arch failed — this ensures the
+# next cron run will retry the merge.
 local_rc=0
 for arch in $ARCHES; do
     if ! merge_arch "$arch"; then

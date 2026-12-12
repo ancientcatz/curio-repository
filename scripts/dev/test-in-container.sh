@@ -33,6 +33,18 @@ fi
 # 1. Generate repository metadata for the target arch.
 bash ./builder/curio-builder --arch "$ARCH" repo "$ARCH"
 
+# Validate the generated database is a readable tarball.
+DB_FILE="repo/$ARCH/${CURIO_REPO_NAME:-curio}.db"
+if [ ! -f "$DB_FILE" ]; then
+    echo "ERROR: database file not found: $DB_FILE" >&2
+    exit 1
+fi
+if ! tar tzf "$DB_FILE" >/dev/null 2>&1; then
+    echo "ERROR: database is not a valid gzip tarball: $DB_FILE" >&2
+    exit 1
+fi
+echo "--- database validated: $(tar tzf "$DB_FILE" | grep -c '/desc$') entries ---"
+
 echo "--- generated repo tree ---"
 find repo -maxdepth 3 \( -type f -o -type l \) -printf "%p\n" | sort
 

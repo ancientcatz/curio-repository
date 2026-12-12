@@ -28,64 +28,17 @@ case "$HOST_ARCH" in
     aarch64) HOST_ARCH=aarch64 ;;
 esac
 
-# --- GPG key import (isolated temporary home) ---
+# --- GPG key handling ---
 #
-# The signing key is written to /tmp/curio.asc by the workflow
-# before invoking this script. We import it into an isolated GnuPG
-# home directory, verify the key structure, and use the signing
-# subkey for package signatures.
+# Packages are built WITHOUT --sign (signing happens in the merge job
+# with gpg --detach-sign). The private key is not needed during build.
+# Only the public key (/tmp/curio.pub.asc) is needed for the integration
+# test step (test-in-container.sh imports it for pacman-key --add).
+#
+# GPG_KEY_ID is still passed through so the test script can use it
+# for pacman-key --lsign-key.
 
 GPG_KEY_ID="${CURIO_GPG_KEY_ID:-}"
-SIGNING_SUBKEY=""
-
-if [ -n "$GPG_KEY_ID" ] && [ -f /tmp/curio.asc ]; then
-    # Create an isolated temporary GnuPG home.
-    export GNUPGHOME="$(mktemp -d /tmp/curio-gnupg-XXXXXX)"
-    chmod 700 "$GNUPGHOME"
-
-    # Import the private key.
-    gpg --batch --import /tmp/curio.asc 2>&1 | grep -v "^gpg: key.*secret key" || true
-
-    # Verify the expected primary key exists.
-    if ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
-        echo "ERROR: primary key $GPG_KEY_ID not found after import" >&2
-        rm -rf "$GNUPGHOME"
-        exit 1
-    fi
-
-    # Find the signing subkey (the [S] capability subkey).
-    # We explicitly use the signing subkey, not the primary key,
-    # for package signatures.
-    SIGNING_SUBKEY=$(gpg --list-secret-keys --keyid-format long --with-keygrip "$GPG_KEY_ID" 2>/dev/null | \
-        awk '/^ssb/{getline; print $1}' | head -1 || true)
-
-    if [ -z "$SIGNING_SUBKEY" ]; then
-        echo "WARNING: no signing subkey found, falling back to primary key" >&2
-        SIGNING_SUBKEY="$GPG_KEY_ID"
-    else
-        echo "GPG: using signing subkey $SIGNING_SUBKEY (primary: $GPG_KEY_ID)" >&2
-    fi
-
-    # Trust the key ultimately for non-interactive signing.
-    gpg --batch --yes --command-fd 0 --edit-key "$GPG_KEY_ID" <<EOF 2>/dev/null
-trust
-5
-y
-quit
-EOF
-
-    # Export the signing subkey for makepkg.
-    export GPGKEY="$SIGNING_SUBKEY"
-fi
-
-# Cleanup function: remove the isolated GnuPG home.
-cleanup_gpg() {
-    if [ -n "${GNUPGHOME:-}" ] && [ -d "$GNUPGHOME" ]; then
-        # Securely remove the GnuPG home.
-        rm -rf "$GNUPGHOME"
-    fi
-}
-trap cleanup_gpg EXIT
 
 # --- Cross-compilation setup ---
 
@@ -104,7 +57,7 @@ else
     bash ./builder/curio-builder --arch "$ARCH" build-all
 fi
 
-# --- Export public key ---
+# --- Export public key (for the integration test step) ---
 
 if [ -n "$GPG_KEY_ID" ] && [ -f /tmp/curio.pub.asc ]; then
     mkdir -p keys

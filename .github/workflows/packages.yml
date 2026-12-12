@@ -177,17 +177,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Write dev GPG key to disk
+      - name: Write GPG public key to disk
+        # Only the public key is needed during build (for the integration
+        # test's pacman-key --add). The private key is not used here —
+        # signing happens in the merge job with gpg --detach-sign.
         if: steps.build-info.outputs.should-upload == 'true'
         env:
-          CURIO_GPG_KEY: ${{ secrets.CURIO_GPG_KEY }}
           CURIO_GPG_PUBKEY: ${{ secrets.CURIO_GPG_PUBKEY }}
         run: |
-          if [ -n "$CURIO_GPG_KEY" ]; then
-            printf '%s' "$CURIO_GPG_KEY" > /tmp/curio.asc
-            chmod 600 /tmp/curio.asc
-            sudo chown 1000:1000 /tmp/curio.asc
-          fi
           if [ -n "$CURIO_GPG_PUBKEY" ]; then
             printf '%s' "$CURIO_GPG_PUBKEY" > /tmp/curio.pub.asc
             chmod 644 /tmp/curio.pub.asc

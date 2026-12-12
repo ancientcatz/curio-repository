@@ -35,10 +35,13 @@ echo "bump-pkgrel: $PKG_NAME pkgrel $CURRENT -> $NEW"
 # Update PKGBUILD in place.
 sed -i "s/^pkgrel=.*/pkgrel=$NEW/" "$PKGBUILD"
 
-# Regenerate .SRCINFO by sourcing the PKGBUILD and printing the
-# .SRCINFO format manually (we don't have makepkg --printsrcinfo
-# in this environment).
-bash -c '
+# Regenerate .SRCINFO. Try makepkg --printsrcinfo first (handles all
+# fields including epoch, xdata, split packages). Fall back to manual
+# generation if makepkg is not available (e.g. on the GitHub runner).
+if command -v makepkg >/dev/null 2>&1; then
+    makepkg --printsrcinfo -p "$PKGBUILD" > "$SRCINFO" 2>/dev/null
+else
+    bash -c '
 set -e
 pkgbase=""
 pkgname=""
@@ -55,7 +58,6 @@ sha256sums=()
 
 . "'"$PKGBUILD"'"
 
-# Handle split packages: if pkgname is an array, use the first entry.
 if [ -z "$pkgname" ]; then
     pkgname="${pkgname[*]}"
 fi
@@ -86,5 +88,6 @@ done
 echo ""
 printf "pkgname = %s\n" "${pkgname}"
 ' > "$SRCINFO"
+fi
 
 echo "bump-pkgrel: updated $SRCINFO"

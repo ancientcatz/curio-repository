@@ -846,13 +846,35 @@ func formatStyleTag(tag string, depth int) string {
         return out.String()
 }
 
+// loadNvcheckerJSON reads a JSON file produced by check-updates.sh.
+// Format: {"pkgname": "upstream_version", ...}
+// This avoids running nvchecker a second time in the same workflow.
+func loadNvcheckerJSON(path string) nvcheckerResult {
+        result := make(nvcheckerResult)
+        data, err := os.ReadFile(path)
+        if err != nil {
+                log.Printf("nvchecker JSON: cannot read %s: %v", path, err)
+                return result
+        }
+        var obj map[string]string
+        if err := json.Unmarshal(data, &obj); err != nil {
+                log.Printf("nvchecker JSON: parse error: %v", err)
+                return result
+        }
+        for name, ver := range obj {
+                result[name] = ver
+        }
+        return result
+}
+
 // --- Main -----------------------------------------------------------
 
 func main() {
         repoName := flag.String("repo", "", "repository name (curio or curio-alpha)")
         arch := flag.String("arch", "x86_64", "target architecture")
         r2URL := flag.String("r2-url", "", "R2 public URL (required, or set R2_PUBLIC_URL env)")
-        pkgsDir := flag.String("pkgs-dir", "packages", "path to the packages directory for nvchecker")
+        pkgsDir := flag.String("pkgs-dir", "packages", "path to the packages directory")
+        nvcheckerJSON := flag.String("nvchecker-json", "", "JSON file with upstream versions from check-updates.sh (avoids running nvchecker twice)")
         installURL := flag.String("install-url", "https://github.com/ancientcatz/curio-repository/raw/refs/heads/alpha/scripts/install.sh", "URL to the install script")
         outputFile := flag.String("o", "", "output file (default: stdout)")
         flag.Parse()
@@ -885,13 +907,22 @@ func main() {
         }
         msg2(fmt.Sprintf("Found %d packages", len(entries)))
 
-        // Run nvchecker to get upstream versions.
-        msg("Checking for upstream updates...")
-        nvResult := runNvchecker(*pkgsDir)
-        if len(nvResult) > 0 {
-                msg2(fmt.Sprintf("nvchecker returned %d versions", len(nvResult)))
+        // Get upstream versions from the JSON file written by check-updates.sh.
+        // This avoids running nvchecker a second time (it was already run
+        // by check-updates.sh in the same workflow).
+        var nvResult nvcheckerResult
+        if *nvcheckerJSON != "" {
+                msg("Loading upstream versions from JSON...")
+                nvResult = loadNvcheckerJSON(*nvcheckerJSON)
         } else {
-                msg2("nvchecker not available or no .nvchecker.toml files found")
+                // Fallback: run nvchecker directly (for local development).
+                msg("Checking for upstream updates...")
+                nvResult = runNvchecker(*pkgsDir)
+        }
+        if len(nvResult) > 0 {
+                msg2(fmt.Sprintf("Got %d upstream versions", len(nvResult)))
+        } else {
+                msg2("no upstream versions available")
         }
 
         // Build the package list with update status.

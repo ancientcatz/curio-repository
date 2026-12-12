@@ -195,6 +195,8 @@ jobs:
           done
 
       - name: Generate index pages
+        env:
+          CURIO_NVCHECKER_JSON: /tmp/curio-nvchecker.json
         run: |
           mkdir -p pages/curio-alpha pages/curio
 
@@ -211,6 +213,7 @@ jobs:
               -arch x86_64 \
               -r2-url "$R2_PUBLIC_URL" \
               -pkgs-dir packages \
+              -nvchecker-json "$CURIO_NVCHECKER_JSON" \
               -o "pages/$repo/index.html"
           done
 

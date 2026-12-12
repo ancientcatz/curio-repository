@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # check-updates.sh: run nvchecker against all packages and report
-# updates. Designed to be called from the nvchecker workflow.
+# updates. Designed to be called from the repo-update workflow.
 #
 # Outputs:
 #   Sets GITHUB_OUTPUT: update_count, updates
+#   Writes JSON to $CURIO_NVCHECKER_JSON (default /tmp/curio-nvchecker.json)
+#     Format: {"pkgname": "upstream_version", ...}
+#     Consumed by the Go index generator to avoid running nvchecker twice.
 #   Prints human-readable status to stdout
 #   Exits 0 always (the workflow handles issue creation)
 
@@ -12,6 +15,7 @@ set -euo pipefail
 CURIO_ROOT="${CURIO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 UPDATE_COUNT=0
 UPDATES=""
+ALL_UPSTREAM=""  # tab-separated "pkgname\tversion" for all packages
 
 for pkgdir in "$CURIO_ROOT"/packages/*/; do
     [ -f "$pkgdir/PKGBUILD" ] || continue
@@ -54,6 +58,9 @@ with open('$tmp_json') as f:
         continue
     fi
 
+    # Collect for JSON output (all packages, not just updates).
+    ALL_UPSTREAM="${ALL_UPSTREAM}${pkgname}"$'\t'"${upstream_ver}"$'\n'
+
     if [ "$current_ver" != "$upstream_ver" ]; then
         echo "$pkgname: $current_ver-$current_rel -> upstream $upstream_ver (UPDATE AVAILABLE)"
         UPDATES="${UPDATES}- ${pkgname}: ${current_ver} -> ${upstream_ver}
@@ -74,5 +81,23 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
     } >> "$GITHUB_OUTPUT"
 fi
 
+# Write JSON results for the Go index generator.
+# This avoids the Go code running nvchecker a second time.
+JSON_FILE="${CURIO_NVCHECKER_JSON:-/tmp/curio-nvchecker.json}"
+printf '%s' "$ALL_UPSTREAM" | python3 -c "
+import json, sys
+data = {}
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    parts = line.split('\t')
+    if len(parts) == 2:
+        data[parts[0]] = parts[1]
+with open('$JSON_FILE', 'w') as f:
+    json.dump(data, f)
+" 2>/dev/null || echo '{}' > "$JSON_FILE"
+
 echo ""
 echo "Summary: $UPDATE_COUNT package(s) need updating"
+echo "nvchecker JSON: $JSON_FILE"
