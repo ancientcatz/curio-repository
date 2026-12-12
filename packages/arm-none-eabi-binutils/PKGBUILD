@@ -18,7 +18,7 @@
 
 pkgname=arm-none-eabi-binutils
 pkgver=2.47
-pkgrel=14
+pkgrel=15
 pkgdesc="GNU assembler, linker, and binary utilities for ARM Cortex-R/M bare-metal targets"
 arch=('x86_64' 'aarch64' 'arm' 'i686')
 url="https://www.gnu.org/software/binutils/"
@@ -136,73 +136,61 @@ build() {
 # package(): stage into $pkgdir.
 #
 # make install creates hard links between $PREFIX/bin/arm-none-eabi-as
-# and $PREFIX/arm-none-eabi/bin/as (same inode). makepkg/tar preserves
-# them as hard-link entries in the .pkg.tar.* archive.
+# and $PREFIX/arm-none-eabi/bin/as (same inode). Instead of breaking
+# hard links by copying (which duplicates every binary, wasting ~50%
+# of package size), we replace the duplicates with symlinks.
 #
-# PROBLEM: pacman extraction on Termux/Android fails to recreate hard
-# links on the userdata filesystem (FUSE/sdcardfs do not support them
-# reliably). Every hard-linked binary emits a "Can't create" warning
-# and the file is left missing, so the installed package is unusable.
+# The real binary lives at $PREFIX/bin/arm-none-eabi-<tool> (the
+# prefixed name users invoke). The unprefixed name in
+# $PREFIX/arm-none-eabi/bin/<tool> becomes a relative symlink to
+# ../../bin/arm-none-eabi-<tool>.
 #
-# FIX: break every hard link after `make install` by copying each
-# affected file to a temporary path on the same filesystem (so mv is
-# atomic) and moving it back. This gives each binary a unique inode,
-# and tar/makepkg then stores them as regular file entries.
+# Symlinks work on Termux (unlike hard links), pacman extracts them
+# correctly, and the package stays small — one copy per binary.
 
 package() {
     cd "$srcdir/binutils-$pkgver"
 
     local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+    local target="$_target"
 
-    # make install creates hard links between $PREFIX/bin/arm-none-eabi-as
-    # and $PREFIX/arm-none-eabi/bin/as (same inode). We try to prevent
-    # this with NO_INSTALL_HARDLINKS=1 (used by git, works for any
-    # Makefile that respects it), then break any remaining hard links
-    # as a fallback.
-    #
-    # Termux's official build system (termux_step_massage.sh) rejects
-    # packages with hard links entirely. We follow the same principle:
-    # break them all, then verify none remain.
+    make DESTDIR="$pkgdir" install
 
-    NO_INSTALL_HARDLINKS=1 make DESTDIR="$pkgdir" install
-
-    # Drop files the host binutils package already owns. Without this,
-    # pacman -U fails with "exists in filesystem (owned by binutils)".
-    #   lib/bfd-plugins/  host binutils ships its own libdep.so
-    #   share/info/       info pages; we built --disable-nls, so the
-    #                     dir is mostly empty, but make install makes
-    #                     it anyway
-    #   share/locale/     i18n; should not exist with --disable-nls,
-    #                     removed defensively
+    # Drop files the host binutils package already owns.
     rm -rf "$pkgdir$prefix/lib/bfd-plugins"
     rm -rf "$pkgdir$prefix/share/info"
     rm -rf "$pkgdir$prefix/share/locale"
 
-    # Break hard links created by make install.
+    # Replace hard-linked duplicates with symlinks.
     #
-    # NO_INSTALL_HARDLINKS=1 above may not be respected by all Makefiles,
-    # so we also break hard links manually as a fallback. For each file
-    # with a link count > 1, we copy it to a temp file in the same
-    # directory and atomically move it back over the original. This
-    # gives each binary a unique inode.
+    # For each file in $prefix/$target/bin/ that has a hard link count > 1,
+    # delete it and recreate as a symlink to the corresponding prefixed
+    # binary in $prefix/bin/. This avoids duplicating binary content in
+    # the package (saves ~1.8 MB per arch).
     #
-    # This is the same problem TUR's gcc packages solve with their
-    # "avoid-hard-link-install" patches, and the same approach Termux's
-    # termux_step_massage.sh uses for glibc packages.
-    find "$pkgdir$prefix" -type f -links +1 -print0 | \
-        while IFS= read -r -d '' f; do
-            local tmpdir
-            tmpdir="$(mktemp -d "$(dirname "$f")/.breaklink.XXXXXX")"
-            cp -a "$f" "$tmpdir/copy"
-            mv -f "$tmpdir/copy" "$f"
-            rmdir "$tmpdir" 2>/dev/null || true
+    # Relative path from $prefix/$target/bin/<tool> to
+    # $prefix/bin/$target-<tool> is: ../../bin/$target-<tool>
+    local target_bindir="$pkgdir$prefix/$target/bin"
+    if [ -d "$target_bindir" ]; then
+        local tool
+        for tool in "$target_bindir"/*; do
+            [ -f "$tool" ] || continue
+            local name="$(basename "$tool")"
+            local prefixed="$pkgdir$prefix/bin/$target-$name"
+            if [ -f "$prefixed" ]; then
+                # Delete the hard-linked duplicate.
+                rm -f "$tool"
+                # Create a relative symlink.
+                ln -s "../../bin/$target-$name" "$tool"
+            fi
         done
+    fi
 
     # Verify no hard links remain (termux_step_massage.sh principle).
     local hardlinks
     hardlinks="$(find "$pkgdir" -type f -links +1)"
     if [ -n "$hardlinks" ]; then
-        error "Package still contains hard links after breaking:"
+        error "Package still contains hard links:"
         echo "$hardlinks" >&2
         return 1
     fi
