@@ -163,13 +163,17 @@ package() {
 
     # Replace hard-linked duplicates with symlinks.
     #
-    # For each file in $prefix/$target/bin/ that has a hard link count > 1,
-    # delete it and recreate as a symlink to the corresponding prefixed
-    # binary in $prefix/bin/. This avoids duplicating binary content in
-    # the package (saves ~1.8 MB per arch).
+    # binutils creates hard links in two patterns:
+    # 1. $prefix/bin/$target-<tool> ↔ $prefix/$target/bin/<tool>
+    #    (prefixed name in bin/ hard-linked to unprefixed in target/bin/)
+    # 2. $prefix/bin/$target-ld ↔ $prefix/bin/$target-ld.bfd
+    #    (ld is a hard link to ld.bfd within the same directory)
     #
-    # Relative path from $prefix/$target/bin/<tool> to
-    # $prefix/bin/$target-<tool> is: ../../bin/$target-<tool>
+    # We replace ALL hard links with symlinks. For each group of files
+    # sharing the same inode, keep the first as the real file and make
+    # all others relative symlinks to it.
+
+    # Pass 1: target/bin/ → symlink to bin/$target-<tool>
     local target_bindir="$pkgdir$prefix/$target/bin"
     if [ -d "$target_bindir" ]; then
         local tool
@@ -178,13 +182,39 @@ package() {
             local name="$(basename "$tool")"
             local prefixed="$pkgdir$prefix/bin/$target-$name"
             if [ -f "$prefixed" ]; then
-                # Delete the hard-linked duplicate.
                 rm -f "$tool"
-                # Create a relative symlink.
                 ln -s "../../bin/$target-$name" "$tool"
             fi
         done
     fi
+
+    # Pass 2: any remaining hard links (e.g. ld ↔ ld.bfd within bin/)
+    # Find all files with link count > 1, group by inode, replace
+    # duplicates with relative symlinks.
+    find "$pkgdir$prefix" -type f -links +1 -print0 | \
+        while IFS= read -r -d '' f; do
+            local inode dir base
+            inode=$(stat -c %i "$f")
+            dir="$(dirname "$f")"
+            base="$(basename "$f")"
+            # Find the "canonical" file for this inode (the first
+            # alphabetical match in the same directory).
+            local canon=""
+            local other
+            while IFS= read -r -d '' other; do
+                if [ -z "$canon" ]; then
+                    canon="$other"
+                    continue
+                fi
+                if [ "$other" = "$f" ]; then
+                    # Replace this file with a symlink to canon.
+                    local canon_base="$(basename "$canon")"
+                    rm -f "$f"
+                    ln -s "$canon_base" "$f"
+                    break
+                fi
+            done < <(find "$dir" -type f -inum "$inode" -print0 | sort -z)
+        done
 
     # Verify no hard links remain (termux_step_massage.sh principle).
     local hardlinks
