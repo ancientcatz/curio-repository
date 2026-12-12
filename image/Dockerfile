@@ -72,6 +72,7 @@ RUN pacman -Sy --noconfirm --needed \
       zstd \
       ccache \
       ndk-sysroot \
+      awscli \
  && pacman -Scc --noconfirm \
  && rm -rf /data/data/com.termux/files/usr/var/cache/pacman/pkg/*
 

@@ -32,6 +32,7 @@ env:
   R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
   CURIO_R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL }}
   CURIO_DOMAIN: ${{ vars.CURIO_DOMAIN }}
+  BUILDER_IMAGE: ghcr.io/ancientcatz/curio-builder:latest
 
 concurrency:
   group: ${{ github.ref_name }}-${{ github.workflow }}
@@ -54,8 +55,12 @@ jobs:
       - name: Clone repository
         uses: actions/checkout@v7
 
-      - name: Install pacman tools (repo-add)
-        uses: termux-pacman/pacman-actions@v2.7
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Import GPG key
         env:
@@ -71,9 +76,46 @@ jobs:
 
       - name: Merge staging into public repo
         run: |
-          bash scripts/dev/merge-repo.sh \
-            --repo "$CURIO_REPO_NAME" \
-            --arch aarch64 --arch x86_64
+          set -euxo pipefail
+          sudo chown -R 1000:1000 "$PWD"
+          trap 'sudo chown -R "$(id -u):$(id -g)" "$PWD"' EXIT
+
+          # Write the GPG key to a temp file for the container to import.
+          if [ -n "$CURIO_GPG_KEY_ID" ] && \
+             gpg --list-secret-keys "$CURIO_GPG_KEY_ID" >/dev/null 2>&1; then
+            gpg --armor --export-secret-keys "$CURIO_GPG_KEY_ID" > /tmp/curio-merge.asc
+            chmod 600 /tmp/curio-merge.asc
+            sudo chown 1000:1000 /tmp/curio-merge.asc
+          fi
+
+          docker run --rm \
+            -v "$PWD:/work" \
+            -v /tmp:/tmp \
+            -w /work \
+            -e CURIO_REPO_NAME \
+            -e CURIO_R2_BUCKET \
+            -e CURIO_R2_ENDPOINT \
+            -e CURIO_R2_PUBLIC_URL \
+            -e CURIO_GPG_KEY_ID \
+            -e AWS_ACCESS_KEY_ID \
+            -e AWS_SECRET_ACCESS_KEY \
+            -e AWS_DEFAULT_REGION \
+            -e GITHUB_SHA \
+            "$BUILDER_IMAGE" \
+            bash -c '
+              if [ -f /tmp/curio-merge.asc ]; then
+                gpg --batch --import /tmp/curio-merge.asc
+                printf "trust\n5\ny\nquit\n" | \
+                  gpg --batch --yes --command-fd 0 --edit-key "$CURIO_GPG_KEY_ID"
+                rm -f /tmp/curio-merge.asc
+              fi
+              exec bash scripts/dev/merge-repo.sh \
+                --repo "$CURIO_REPO_NAME" \
+                --arch aarch64 --arch x86_64
+            '
+
+          sudo chown -R "$(id -u):$(id -g)" "$PWD"
+          trap - EXIT
 
       - name: Publish keys to R2 (if keyring changed)
         env:
@@ -84,7 +126,6 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
         run: |
-          # Only publish keys if the GPG key is available.
           if [ -n "$CURIO_GPG_KEY_ID" ] && \
              gpg --list-secret-keys "$CURIO_GPG_KEY_ID" >/dev/null 2>&1; then
             bash scripts/dev/publish-keys.sh || true
