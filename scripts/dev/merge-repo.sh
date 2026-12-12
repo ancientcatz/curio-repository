@@ -314,8 +314,58 @@ for arch in $ARCHES; do
     fi
 done
 
+# Cross-arch consistency check.
+# Verify every package has the SAME version across all arches.
+# Catches the case where one arch had staging packages but another
+# didn't — the merge silently skipped the empty arch, leaving a stale
+# version in its database while the other arch got the new version.
+if [ "$local_rc" -eq 0 ] && [ -n "$ARCHES" ]; then
+    msg "Cross-arch consistency check..."
+    declare -A versions_by_pkg
+    inconsistent=false
+    for arch in $ARCHES; do
+        local db_url="$PUBLIC_URL/$REPO_NAME/$arch/$REPO_NAME.db"
+        local http_code
+        http_code=$(curl -sS -o "$WORKDIR/cross-$arch.db" -w '%{http_code}' \
+            "$db_url" 2>/dev/null || echo "000")
+        if [ "$http_code" != "200" ]; then
+            warning "cannot fetch $arch database for cross-check (HTTP $http_code)"
+            continue
+        fi
+        while IFS= read -r desc_path; do
+            [ -z "$desc_path" ] && continue
+            local pname dver
+            pname=$(tar xOf "$WORKDIR/cross-$arch.db" "$desc_path" 2>/dev/null | \
+                awk '/^%NAME%$/{getline;print;exit}')
+            dver=$(tar xOf "$WORKDIR/cross-$arch.db" "$desc_path" 2>/dev/null | \
+                awk '/^%VERSION%$/{getline;print;exit}')
+            [ -z "$pname" ] && continue
+            local key="${pname}@${arch}"
+            versions_by_pkg["$key"]="$dver"
+            # Compare with other arches.
+            for other_arch in $ARCHES; do
+                [ "$other_arch" = "$arch" ] && continue
+                local other_key="${pname}@${other_arch}"
+                local other_ver="${versions_by_pkg[$other_key]:-}"
+                if [ -n "$other_ver" ] && [ "$other_ver" != "$dver" ]; then
+                    warning "version mismatch: $pname $dver ($arch) vs $other_ver ($other_arch)"
+                    inconsistent=true
+                fi
+            done
+        done < <(tar tzf "$WORKDIR/cross-$arch.db" 2>/dev/null | grep '/desc$' | sort -u)
+    done
+    if [ "$inconsistent" = "true" ]; then
+        error "cross-arch version mismatch detected — one or more arches have stale versions"
+        error "the merge job published some arches but not others"
+        local_rc=1
+    else
+        msg2 "all arches consistent"
+    fi
+fi
+
 # Write DEPLOYED_SHA to R2 for change detection.
-if [ -n "${GITHUB_SHA:-}" ]; then
+# Only if merge succeeded and all arches are consistent.
+if [ -n "${GITHUB_SHA:-}" ] && [ "$local_rc" -eq 0 ]; then
     sha_file="$WORKDIR/deployed_sha.txt"
     printf '%s\n' "$GITHUB_SHA" > "$sha_file"
     s3_upload "$sha_file" "$REPO_NAME/DEPLOYED_SHA" \
