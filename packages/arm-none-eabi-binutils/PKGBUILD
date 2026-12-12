@@ -18,7 +18,7 @@
 
 pkgname=arm-none-eabi-binutils
 pkgver=2.47
-pkgrel=15
+pkgrel=16
 pkgdesc="GNU assembler, linker, and binary utilities for ARM Cortex-R/M bare-metal targets"
 arch=('x86_64' 'aarch64' 'arm' 'i686')
 url="https://www.gnu.org/software/binutils/"
