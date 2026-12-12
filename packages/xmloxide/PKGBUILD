@@ -1,0 +1,101 @@
+# Maintainer: Líng Yì <ancientcatz@proton.me>
+# Contributor: Líng Yì <ancientcatz@proton.me>
+#
+# xmloxide — pure Rust reimplementation of libxml2.
+#
+# The upstream binary is named `xmllint`, which conflicts with
+# libxml2-utils (main) and libxml2-utils-glibc (gpkg). We patch
+# Cargo.toml and src/bin/xmllint.rs to rename the binary to
+# `xmllint-rs` so both can coexist.
+
+pkgname=xmloxide
+pkgver=0.6.0
+pkgrel=0
+pkgdesc="Pure Rust reimplementation of libxml2 — memory-safe XML/HTML parsing"
+arch=('aarch64' 'x86_64')
+url="https://github.com/jonwiggins/xmloxide"
+license=('MIT')
+groups=()
+
+depends=()
+makedepends=('rust' 'clang' 'make')
+
+# Conflicts with packages that provide `xmllint`.
+conflicts=('libxml2-utils' 'libxml2-utils-glibc')
+replaces=()
+provides=()
+
+source=("https://github.com/jonwiggins/xmloxide/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('2ab558a3cb36feb2b14d32c9a988820fa125b27cbcebdf32f558c397479c87e3')
+noextract=()
+
+# prepare(): rename the binary from `xmllint` to `xmllint-rs`.
+#
+# Two files need patching:
+#   1. Cargo.toml — [[bin]] name = "xmllint" → "xmllint-rs"
+#   2. src/bin/xmllint.rs — #[command(name = "xmllint")] → "xmllint-rs"
+#
+# The file path in Cargo.toml (src/bin/xmllint.rs) does NOT need to
+# change — the source file name is independent of the binary name.
+
+prepare() {
+    cd "$srcdir/$pkgname-$pkgver"
+
+    # Patch Cargo.toml: rename the binary target.
+    sed -i 's/^name = "xmllint"/name = "xmllint-rs"/' Cargo.toml
+
+    # Verify the patch applied.
+    grep -q 'name = "xmllint-rs"' Cargo.toml || {
+        echo "prepare: failed to patch Cargo.toml bin name" >&2
+        exit 1
+    }
+
+    # Patch src/bin/xmllint.rs: update the clap command name.
+    # This affects the --help output and the program name shown in
+    # usage messages. Without this, `xmllint-rs --help` would still
+    # say "xmllint" in the usage line.
+    sed -i 's/#\[command(name = "xmllint"/#[command(name = "xmllint-rs"/' src/bin/xmllint.rs
+
+    # Verify the patch applied.
+    grep -q '#\[command(name = "xmllint-rs"' src/bin/xmllint.rs || {
+        echo "prepare: failed to patch src/bin/xmllint.rs command name" >&2
+        exit 1
+    }
+}
+
+# build(): compile the CLI binary in release mode.
+#
+# Only the `cli` feature is needed (it's in the default feature set).
+# The release profile strips debug symbols (configured in Cargo.toml).
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    cargo build --release --features cli
+}
+
+# check(): run the test suite.
+#
+# Uncomment to run tests. The suite uses proptest and criterion;
+# it's slow but thorough.
+
+# check() {
+#     cd "$srcdir/$pkgname-$pkgver"
+#     cargo test --release --features cli
+# }
+
+# package(): install the binary.
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+
+    local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+
+    # The binary is at target/release/xmllint-rs (after the Cargo.toml
+    # rename). Install it to $PREFIX/bin/.
+    install -Dm755 target/release/xmllint-rs \
+        "$pkgdir$prefix/bin/xmllint-rs"
+
+    # Install the license.
+    install -Dm644 LICENSE \
+        "$pkgdir$prefix/share/licenses/$pkgname/LICENSE"
+}

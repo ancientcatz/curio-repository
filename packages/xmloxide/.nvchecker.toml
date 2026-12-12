@@ -1,0 +1,4 @@
+[xmloxide]
+source = "github"
+github = "jonwiggins/xmloxide"
+use_max_tag = true
