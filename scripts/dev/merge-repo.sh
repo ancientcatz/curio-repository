@@ -324,8 +324,7 @@ if [ "$local_rc" -eq 0 ] && [ -n "$ARCHES" ]; then
     declare -A versions_by_pkg
     inconsistent=false
     for arch in $ARCHES; do
-        local db_url="$PUBLIC_URL/$REPO_NAME/$arch/$REPO_NAME.db"
-        local http_code
+        db_url="$PUBLIC_URL/$REPO_NAME/$arch/$REPO_NAME.db"
         http_code=$(curl -sS -o "$WORKDIR/cross-$arch.db" -w '%{http_code}' \
             "$db_url" 2>/dev/null || echo "000")
         if [ "$http_code" != "200" ]; then
@@ -334,19 +333,18 @@ if [ "$local_rc" -eq 0 ] && [ -n "$ARCHES" ]; then
         fi
         while IFS= read -r desc_path; do
             [ -z "$desc_path" ] && continue
-            local pname dver
             pname=$(tar xOf "$WORKDIR/cross-$arch.db" "$desc_path" 2>/dev/null | \
                 awk '/^%NAME%$/{getline;print;exit}')
             dver=$(tar xOf "$WORKDIR/cross-$arch.db" "$desc_path" 2>/dev/null | \
                 awk '/^%VERSION%$/{getline;print;exit}')
             [ -z "$pname" ] && continue
-            local key="${pname}@${arch}"
+            key="${pname}@${arch}"
             versions_by_pkg["$key"]="$dver"
             # Compare with other arches.
             for other_arch in $ARCHES; do
                 [ "$other_arch" = "$arch" ] && continue
-                local other_key="${pname}@${other_arch}"
-                local other_ver="${versions_by_pkg[$other_key]:-}"
+                other_key="${pname}@${other_arch}"
+                other_ver="${versions_by_pkg[$other_key]:-}"
                 if [ -n "$other_ver" ] && [ "$other_ver" != "$dver" ]; then
                     warning "version mismatch: $pname $dver ($arch) vs $other_ver ($other_arch)"
                     inconsistent=true
