@@ -1,0 +1,4 @@
+[uwu-colors]
+source = "github"
+github = "q60/uwu_colors"
+use_max_tag = true

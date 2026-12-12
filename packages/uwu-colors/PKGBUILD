@@ -1,0 +1,43 @@
+# Maintainer: Líng Yì <ancientcatz@proton.me>
+# Contributor: Líng Yì <ancientcatz@proton.me>
+#
+# uwu_colors — language server to colorize hex color strings.
+
+pkgname=uwu-colors
+pkgver=0.4.0
+pkgrel=0
+pkgdesc="Language server to colorize hex color strings via textDocument/documentColor"
+arch=('aarch64' 'x86_64')
+url="https://codeberg.org/q60/uwu_colors"
+license=('Unlicense')
+groups=()
+
+depends=()
+makedepends=('rust' 'clang' 'make')
+
+conflicts=()
+replaces=()
+provides=()
+
+source=("https://github.com/q60/uwu_colors/archive/refs/tags/${pkgver}.tar.gz")
+sha256sums=('558e2a4d13775b81727a41ba9bb157dd8d0f52449845b0386cbb9a474708920d')
+noextract=()
+
+# No prepare() needed — no patches required.
+
+build() {
+    cd "$srcdir/uwu_colors-$pkgver"
+    cargo build --release
+}
+
+package() {
+    cd "$srcdir/uwu_colors-$pkgver"
+
+    local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+
+    install -Dm755 target/release/uwu_colors \
+        "$pkgdir$prefix/bin/uwu_colors"
+
+    install -Dm644 license \
+        "$pkgdir$prefix/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,15 @@
+pkgbase = uwu-colors
+	pkgdesc = Language server to colorize hex color strings via textDocument/documentColor
+	pkgver = 0.4.0
+	pkgrel = 0
+	url = https://codeberg.org/q60/uwu_colors
+	arch = aarch64
+	arch = x86_64
+	license = Unlicense
+	makedepends = rust
+	makedepends = clang
+	makedepends = make
+	source = https://github.com/q60/uwu_colors/archive/refs/tags/0.4.0.tar.gz
+	sha256sums = 558e2a4d13775b81727a41ba9bb157dd8d0f52449845b0386cbb9a474708920d
+
+pkgname = uwu-colors
