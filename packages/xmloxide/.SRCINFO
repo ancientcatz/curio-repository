@@ -1,13 +1,11 @@
 pkgbase = xmloxide
 	pkgdesc = Pure Rust reimplementation of libxml2 — memory-safe XML/HTML parsing
 	pkgver = 0.6.0
-	pkgrel = 0
+	pkgrel = 1
 	url = https://github.com/jonwiggins/xmloxide
 	arch = aarch64
 	arch = x86_64
 	license = MIT
-	conflicts = libxml2-utils
-	conflicts = libxml2-utils-glibc
 	makedepends = rust
 	makedepends = clang
 	makedepends = make

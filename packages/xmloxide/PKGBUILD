@@ -10,7 +10,7 @@
 
 pkgname=xmloxide
 pkgver=0.6.0
-pkgrel=0
+pkgrel=1
 pkgdesc="Pure Rust reimplementation of libxml2 — memory-safe XML/HTML parsing"
 arch=('aarch64' 'x86_64')
 url="https://github.com/jonwiggins/xmloxide"
@@ -20,8 +20,9 @@ groups=()
 depends=()
 makedepends=('rust' 'clang' 'make')
 
-# Conflicts with packages that provide `xmllint`.
-conflicts=('libxml2-utils' 'libxml2-utils-glibc')
+# No conflicts: the binary is renamed to xmllint-rs, so it does not
+# conflict with libxml2-utils (which provides xmllint).
+conflicts=()
 replaces=()
 provides=()
 

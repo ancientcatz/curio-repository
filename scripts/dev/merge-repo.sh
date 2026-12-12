@@ -210,23 +210,50 @@ merge_arch() {
     [ -f "$files_file.sig" ] && s3_upload "$files_file.sig" "$public_prefix$REPO_NAME.files.sig" "$meta_cache"
     msg2 "database published"
 
-    # 7. Prune old package versions (same pkgname, different version).
+    # 7. Prune old package versions.
+    #
+    # Only remove packages that have the SAME pkgname as a package being
+    # published now, but with a DIFFERENT version. Packages from other
+    # PKGBUILDs (not in this staging batch) must be left untouched.
+    #
+    # Example: if staging has arm-none-eabi-binutils-2.47-18, prune
+    # arm-none-eabi-binutils-2.47-16 and -2.47-17, but do NOT prune
+    # xmloxide-0.6.0-0 or curio-keyring-20261206-5.
     local existing_keys
     existing_keys="$(s3_list "$public_prefix")"
-    if [ -n "$existing_keys" ]; then
-        # Build set of current package filenames.
+    if [ -n "$existing_keys" ] && [ "${#pkgs[@]}" -gt 0 ]; then
+        # Extract pkgname from each staged package filename.
+        # Format: <pkgname>-<ver>-<rel>-<arch>.pkg.tar.xz
+        # pkgname is everything before the last -<ver>-<rel>-<arch>.
+        declare -A staged_pkgnames
+        for f in "${pkgs[@]}"; do
+            local base pkgname
+            base="$(basename "$f")"
+            # Strip .pkg.tar.xz, then strip -<arch>, then strip -<rel>, then strip -<ver>
+            # This gives us just the pkgname.
+            pkgname="$(echo "$base" | sed -E "s/-[0-9].*-[0-9]+-(${arch}|any)${PKGEXT//./\\.}//")"
+            [ -n "$pkgname" ] && staged_pkgnames["$pkgname"]=1
+        done
+
+        # Delete existing files whose pkgname matches a staged pkgname
+        # but whose full filename doesn't match any staged file.
         declare -A current_files
-        for f in "$archdir"/*"$PKGEXT"; do
+        for f in "${pkgs[@]}"; do
             current_files["$(basename "$f")"]=1
         done
-        # Delete old versions not in current set.
         while IFS= read -r key; do
             [ -z "$key" ] && continue
             base="$(basename "$key")"
             case "$base" in
                 *"$PKGEXT"|*"$PKGEXT.sig")
-                    if [ -z "${current_files[$base]:-}" ] && \
-                       [ -z "${current_files[${base%.sig}]:-}" ]; then
+                    # Skip if this exact file is in the current set.
+                    [ -n "${current_files[$base]:-}" ] && continue
+                    [ -n "${current_files[${base%.sig}]:-}" ] && continue
+                    # Extract pkgname from the existing file.
+                    local existing_pkgname
+                    existing_pkgname="$(echo "$base" | sed -E "s/-[0-9].*-[0-9]+-(${arch}|any)${PKGEXT//./\\.}(\.sig)?//")"
+                    # Only prune if this pkgname is in the staged set.
+                    if [ -n "${staged_pkgnames[$existing_pkgname]:-}" ]; then
                         s3_delete "$key"
                         msg2 "pruned old: $base"
                     fi
