@@ -1,0 +1,47 @@
+# Maintainer: Líng Yì <ancientcatz@proton.me>
+# Contributor: Líng Yì <ancientcatz@proton.me>
+#
+# soulseek-rs — Soulseek client for the terminal (TUI, CLI, daemon).
+#
+# This is a Cargo workspace with two crates: soulseek-rs-lib (library)
+# and soulseek-rs (binary). The binary is built with `cargo build
+# --release` from the workspace root.
+#
+# Requires Rust 1.91+ (edition 2024).
+
+pkgname=soulseek-rs
+pkgver=21.0.0
+pkgrel=0
+pkgdesc="Soulseek client and library for the terminal: TUI, CLI, and daemon"
+arch=('aarch64' 'x86_64')
+url="https://github.com/michel/soulseek-rs"
+license=('MIT')
+groups=()
+
+depends=()
+makedepends=('rust' 'clang' 'make')
+
+conflicts=()
+replaces=()
+provides=()
+
+source=("https://github.com/michel/soulseek-rs/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('9591852fab0208d3da95b881776e5b435febc4d72f91a21e238b3707611e8b24')
+noextract=()
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    cargo build --release --bin soulseek-rs
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+
+    local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+
+    install -Dm755 target/release/soulseek-rs \
+        "$pkgdir$prefix/bin/soulseek-rs"
+
+    install -Dm644 LICENSE \
+        "$pkgdir$prefix/share/licenses/$pkgname/LICENSE"
+}

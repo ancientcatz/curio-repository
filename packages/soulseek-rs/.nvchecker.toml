@@ -1,0 +1,4 @@
+[soulseek-rs]
+source = "github"
+github = "michel/soulseek-rs"
+use_max_tag = true

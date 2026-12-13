@@ -1,0 +1,15 @@
+pkgbase = soulseek-rs
+	pkgdesc = Soulseek client and library for the terminal: TUI, CLI, and daemon
+	pkgver = 21.0.0
+	pkgrel = 0
+	url = https://github.com/michel/soulseek-rs
+	arch = aarch64
+	arch = x86_64
+	license = MIT
+	makedepends = rust
+	makedepends = clang
+	makedepends = make
+	source = https://github.com/michel/soulseek-rs/archive/refs/tags/v21.0.0.tar.gz
+	sha256sums = 9591852fab0208d3da95b881776e5b435febc4d72f91a21e238b3707611e8b24
+
+pkgname = soulseek-rs
