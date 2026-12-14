@@ -84,9 +84,14 @@ RUN HOST_ARCH=$(uname -m) && \
     pacman -Scc --noconfirm && \
     rm -rf /data/data/com.termux/files/usr/var/cache/pacman/pkg/*
 
-# Download and extract the cross-target's ndk-sysroot to /opt/cross-sysroot.
+# Download and extract the cross-target's ndk-sysroot.
 # This provides crtbegin_so.o, libc.so, and other arch-specific stubs
 # needed by clang --sysroot when cross-compiling C/C++.
+#
+# The base image runs as USER 1000:1000 (non-root). We need root to
+# create /opt and install to it. Switch to root for this layer, then
+# switch back.
+USER root
 RUN HOST_ARCH=$(uname -m) && \
     if [ "$HOST_ARCH" = "x86_64" ]; then \
       TARGET_ARCH="aarch64"; \
@@ -94,6 +99,7 @@ RUN HOST_ARCH=$(uname -m) && \
       TARGET_ARCH="x86_64"; \
     fi && \
     mkdir -p /opt/cross-sysroot && \
+    chown 1000:1000 /opt/cross-sysroot && \
     REPO_URL="https://service.termux-pacman.dev/main/$TARGET_ARCH" && \
     PKG=$(curl -fsSL "$REPO_URL/main.db" | \
       tar xOf - 2>/dev/null | \
@@ -103,5 +109,6 @@ RUN HOST_ARCH=$(uname -m) && \
     tar xf /tmp/cross-ndk.pkg.tar.xz -C /opt/cross-sysroot --strip-components 0 && \
     rm /tmp/cross-ndk.pkg.tar.xz && \
     echo "Cross sysroot for $TARGET_ARCH installed at /opt/cross-sysroot"
+USER 1000:1000
 
 WORKDIR /work
