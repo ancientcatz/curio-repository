@@ -93,7 +93,6 @@ RUN HOST_ARCH=$(uname -m) && \
     curl -fsSL "$REPO_URL/main.db" -o "$DB_FILE" && \
     PKG=$(tar xOf "$DB_FILE" 2>/dev/null | \
       grep -oE "ndk-sysroot-[0-9][^ ]*-$TARGET_ARCH\.pkg\.tar\.[a-z0-9]+" | head -1) && \
-    rm -f "$DB_FILE" && \
     if [ -z "$PKG" ]; then \
       PKG="ndk-sysroot-30-0-$TARGET_ARCH.pkg.tar.xz"; \
     fi && \
@@ -104,6 +103,33 @@ RUN HOST_ARCH=$(uname -m) && \
     tar xf "$PKG_FILE" -C "$SYSROOT_DIR" --strip-components 0 && \
     rm -f "$PKG_FILE" && \
     chown -R 1000:1000 "$SYSROOT_DIR" && \
+    \
+    # Download the cross-target's libcompiler-rt package too.
+    # clang automatically links libclang_rt.builtins.a for the target
+    # triple, but only the HOST arch's builtins are installed. Without
+    # the cross-target's builtins, every cross-link dies with:
+    #   ld.lld: cannot open .../clang/21/lib/<triple>/libclang_rt.builtins.a
+    #
+    # The package's files live in triple-specific subdirs (e.g.
+    # aarch64-unknown-linux-android30/) so they don't conflict with
+    # the host's libcompiler-rt files. Extract directly to PREFIX.
+    CLANG_VER=$(clang --version | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1) && \
+    CLANG_MAJOR=$(echo "$CLANG_VER" | cut -d. -f1) && \
+    CRT_PKG=$(tar xOf "$DB_FILE" 2>/dev/null | \
+      grep -oE "libcompiler-rt-[0-9][^ ]*-$TARGET_ARCH\.pkg\.tar\.[a-z0-9]+" | head -1) && \
+    rm -f "$DB_FILE" && \
+    if [ -z "$CRT_PKG" ]; then \
+      CRT_PKG="libcompiler-rt-${CLANG_VER}-0-$TARGET_ARCH.pkg.tar.xz"; \
+    fi && \
+    echo "Downloading $CRT_PKG from $REPO_URL" && \
+    CRT_FILE=/data/data/com.termux/files/usr/tmp/cross-crt.pkg.tar.xz && \
+    curl -fsSL "$REPO_URL/$CRT_PKG" -o "$CRT_FILE" && \
+    echo "Downloaded $(stat -c%s "$CRT_FILE") bytes" && \
+    tar xf "$CRT_FILE" -C "/data/data/com.termux/files/usr" --strip-components 0 && \
+    rm -f "$CRT_FILE" && \
+    echo "Verifying cross-target builtins:" && \
+    ls /data/data/com.termux/files/usr/lib/clang/$CLANG_MAJOR/lib/*/libclang_rt.builtins.a 2>/dev/null | head -5 && \
+    echo "libcompiler-rt extraction complete" && \
     \
     # Create a /usr symlink inside the sysroot so clang's --sysroot
     # finds headers and libs at the paths it expects.
