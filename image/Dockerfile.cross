@@ -92,6 +92,8 @@ RUN HOST_ARCH=$(uname -m) && \
 # create /opt and install to it. Switch to root for this layer, then
 # switch back.
 USER root
+# Bust cache: the instruction text must change to invalidate the
+# Docker build cache from previous (broken) attempts.
 RUN HOST_ARCH=$(uname -m) && \
     if [ "$HOST_ARCH" = "x86_64" ]; then \
       TARGET_ARCH="aarch64"; \
@@ -112,9 +114,14 @@ RUN HOST_ARCH=$(uname -m) && \
     echo "Downloading $PKG from $REPO_URL" && \
     PKG_FILE=/data/data/com.termux/files/usr/tmp/cross-ndk.pkg.tar.xz && \
     curl -fsSL "$REPO_URL/$PKG" -o "$PKG_FILE" && \
+    echo "Downloaded $(stat -c%s "$PKG_FILE") bytes" && \
     tar xf "$PKG_FILE" -C /opt/cross-sysroot --strip-components 0 && \
     rm -f "$PKG_FILE" && \
-    echo "Cross sysroot for $TARGET_ARCH installed at /opt/cross-sysroot"
+    echo "Cross sysroot for $TARGET_ARCH installed at /opt/cross-sysroot" && \
+    echo "Verifying crt objects:" && \
+    ls /opt/cross-sysroot/data/data/com.termux/files/usr/lib/crtbegin_dynamic.o && \
+    ls /opt/cross-sysroot/data/data/com.termux/files/usr/lib/crtend_android.o && \
+    echo "Verification passed"
 USER 1000:1000
 
 WORKDIR /work
