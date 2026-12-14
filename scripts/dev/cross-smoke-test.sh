@@ -37,6 +37,9 @@ eval "$(bash scripts/dev/setup-cross-native.sh "$TARGET_ARCH")"
 CC="${CC:-clang}"
 CFLAGS="${CFLAGS:--O2 -fPIC}"
 CXX="${CXX:-clang++}"
+LDFLAGS="${LDFLAGS:-}"
+CRTBEGIN="${CRTBEGIN:-}"
+CRTEND="${CRTEND:-}"
 
 # Write a minimal C program that uses libc (printf) so the linker
 # has to resolve a real symbol. This catches stub-lib problems.
