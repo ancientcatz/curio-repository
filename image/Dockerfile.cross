@@ -133,14 +133,15 @@ RUN HOST_ARCH=$(uname -m) && \
     # device but are HOST arch (x86_64) in the Docker container.
     # We create empty aarch64 stubs so the linker finds compatible libs.
     SYSROOT_LIB="$SYSROOT_DIR/data/data/com.termux/files/usr/lib" && \
-    echo "" | clang --target="$TRIPLE" -c -o /tmp/empty_stub.o -x c - && \
+    TMPDIR=/data/data/com.termux/files/usr/tmp && \
+    echo "" | clang --target="$TRIPLE" -c -o "$TMPDIR/empty_stub.o" -x c - && \
     for lib in libc libdl libm liblog libunwind; do \
       if [ ! -f "$SYSROOT_LIB/lib${lib}.so" ]; then \
-        clang --target="$TRIPLE" -shared -nostdlib -o "$SYSROOT_LIB/lib${lib}.so" /tmp/empty_stub.o; \
+        clang --target="$TRIPLE" -shared -nostdlib -o "$SYSROOT_LIB/lib${lib}.so" "$TMPDIR/empty_stub.o"; \
         echo "Created stub: lib${lib}.so ($(stat -c%s "$SYSROOT_LIB/lib${lib}.so") bytes)"; \
       fi; \
     done && \
-    rm -f /tmp/empty_stub.o && \
+    rm -f "$TMPDIR/empty_stub.o" && \
     \
     # Replace HOST system libs at /system/lib64/ with aarch64 stubs.
     # The linker ALWAYS searches /system/lib64/ (hardcoded in Android's
