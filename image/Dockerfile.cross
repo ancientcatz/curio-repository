@@ -128,6 +128,13 @@ RUN HOST_ARCH=$(uname -m) && \
     tar xf "$CRT_FILE" -C "/" --strip-components 0 && \
     rm -f "$CRT_FILE" && \
     \
+    # The package archives preserve Termux's ownership (radio:radio)
+    # and restrictive modes (-rw-------). The container runs as
+    # 1000:1000, so without fixing permissions the linker can't
+    # read the extracted .a files. Make everything world-readable.
+    chown -R 1000:1000 /data/data/com.termux/files/usr/lib/clang/$CLANG_MAJOR && \
+    chmod -R a+rX /data/data/com.termux/files/usr/lib/clang/$CLANG_MAJOR && \
+    \
     # The Termux libcompiler-rt package uses the "linux" layout:
     #   clang/<ver>/lib/linux/libclang_rt.builtins-<arch>-android.a
     # But clang --target=<triple> looks for the "triple" layout:
