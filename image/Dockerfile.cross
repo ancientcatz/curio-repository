@@ -135,7 +135,7 @@ RUN HOST_ARCH=$(uname -m) && \
     SYSROOT_LIB="$SYSROOT_DIR/data/data/com.termux/files/usr/lib" && \
     TMPDIR=/data/data/com.termux/files/usr/tmp && \
     echo "" | clang --target="$TRIPLE" -c -o "$TMPDIR/empty_stub.o" -x c - && \
-    for lib in libc libdl libm liblog libunwind; do \
+    for lib in c dl m log unwind; do \
       if [ ! -f "$SYSROOT_LIB/lib${lib}.so" ]; then \
         clang --target="$TRIPLE" -shared -nostdlib -o "$SYSROOT_LIB/lib${lib}.so" "$TMPDIR/empty_stub.o"; \
         echo "Created stub: lib${lib}.so ($(stat -c%s "$SYSROOT_LIB/lib${lib}.so") bytes)"; \
@@ -148,7 +148,7 @@ RUN HOST_ARCH=$(uname -m) && \
     # ld.lld). No clang flag (-nostdlib, -nodefaultlibs) can prevent
     # this. The only fix: put aarch64-compatible stubs there.
     echo "Replacing /system/lib64/ libs with aarch64 stubs:" && \
-    for lib in libc libdl libm liblog libunwind; do \
+    for lib in c dl m log unwind; do \
       if [ -f "/system/lib64/lib${lib}.so" ]; then \
         mv "/system/lib64/lib${lib}.so" "/system/lib64/lib${lib}.so.host"; \
         clang --target="$TRIPLE" -shared -nostdlib -o "/system/lib64/lib${lib}.so" -x c /dev/null; \

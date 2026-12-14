@@ -69,7 +69,7 @@ SYSROOT_LIB="$SYSROOT/data/data/com.termux/files/usr/lib"
 # provided at runtime on the target device.
 echo "setup-cross-native: creating stub shared libs in $SYSROOT_LIB" >&2
 ls "$SYSROOT_LIB"/crtbegin_dynamic.o >&2 2>/dev/null || echo "  WARNING: crtbegin_dynamic.o not found" >&2
-for lib in libc libdl libm liblog libunwind; do
+for lib in c dl m log unwind; do
     stub="$SYSROOT_LIB/lib${lib}.so"
     if [ -f "$stub" ]; then
         echo "  $lib.so already exists ($(stat -c%s "$stub") bytes)" >&2
