@@ -97,8 +97,10 @@ USER root
 RUN HOST_ARCH=$(uname -m) && \
     if [ "$HOST_ARCH" = "x86_64" ]; then \
       TARGET_ARCH="aarch64"; \
+      TRIPLE="aarch64-linux-android"; \
     else \
       TARGET_ARCH="x86_64"; \
+      TRIPLE="x86_64-linux-android"; \
     fi && \
     SYSROOT_DIR="/data/data/com.termux/files/usr/cross-sysroot" && \
     mkdir -p "$SYSROOT_DIR" && \
@@ -123,7 +125,36 @@ RUN HOST_ARCH=$(uname -m) && \
     echo "Verifying crt objects:" && \
     ls "$SYSROOT_DIR/data/data/com.termux/files/usr/lib/crtbegin_dynamic.o" && \
     ls "$SYSROOT_DIR/data/data/com.termux/files/usr/lib/crtend_android.o" && \
-    echo "Verification passed"
+    echo "Verification passed" && \
+    \
+    # Create aarch64 stub shared libraries for missing system libs.
+    # The ndk-sysroot doesn't include device-specific shared libraries
+    # (libc.so, libdl.so, etc.). These are at /system/lib64/ on the
+    # device but are HOST arch (x86_64) in the Docker container.
+    # We create empty aarch64 stubs so the linker finds compatible libs.
+    SYSROOT_LIB="$SYSROOT_DIR/data/data/com.termux/files/usr/lib" && \
+    echo "" | clang --target="$TRIPLE" -c -o /tmp/empty_stub.o -x c - && \
+    for lib in libc libdl libm liblog libunwind; do \
+      if [ ! -f "$SYSROOT_LIB/lib${lib}.so" ]; then \
+        clang --target="$TRIPLE" -shared -nostdlib -o "$SYSROOT_LIB/lib${lib}.so" /tmp/empty_stub.o; \
+        echo "Created stub: lib${lib}.so ($(stat -c%s "$SYSROOT_LIB/lib${lib}.so") bytes)"; \
+      fi; \
+    done && \
+    rm -f /tmp/empty_stub.o && \
+    \
+    # Replace HOST system libs at /system/lib64/ with aarch64 stubs.
+    # The linker ALWAYS searches /system/lib64/ (hardcoded in Android's
+    # ld.lld). No clang flag (-nostdlib, -nodefaultlibs) can prevent
+    # this. The only fix: put aarch64-compatible stubs there.
+    echo "Replacing /system/lib64/ libs with aarch64 stubs:" && \
+    for lib in libc libdl libm liblog libunwind; do \
+      if [ -f "/system/lib64/lib${lib}.so" ]; then \
+        mv "/system/lib64/lib${lib}.so" "/system/lib64/lib${lib}.so.host"; \
+        clang --target="$TRIPLE" -shared -nostdlib -o "/system/lib64/lib${lib}.so" -x c /dev/null; \
+        echo "  replaced lib${lib}.so with aarch64 stub"; \
+      fi; \
+    done && \
+    echo "System libs replaced"
 USER 1000:1000
 
 WORKDIR /work
