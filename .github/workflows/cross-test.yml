@@ -137,11 +137,11 @@ jobs:
             if [ -n "$BINARY" ]; then
               echo "  Binary: $BINARY"
               file "$BINARY" || true
-              # Check ELF machine type
-              ELF_ARCH=$(readelf -h "$BINARY" 2>/dev/null | grep "Machine:" | awk '{print $NF}')
+              # Check ELF machine type (case-insensitive)
+              ELF_ARCH=$(readelf -h "$BINARY" 2>/dev/null | grep "Machine:" | awk '{print tolower($NF)}')
               echo "  ELF Machine: $ELF_ARCH"
               case "$TARGET_ARCH:$ELF_ARCH" in
-                aarch64:AArch64) echo "  PASS: aarch64 binary" ;;
+                aarch64:aarch64) echo "  PASS: aarch64 binary" ;;
                 x86_64:x86-64)   echo "  PASS: x86_64 binary" ;;
                 *) echo "  FAIL: expected $TARGET_ARCH, got $ELF_ARCH"; exit 1 ;;
               esac
