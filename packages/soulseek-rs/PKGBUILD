@@ -31,7 +31,7 @@ noextract=()
 
 build() {
     cd "$srcdir/$pkgname-$pkgver"
-    cargo build --release --bin soulseek-rs
+    cargo build --release --bin soulseek-rs ${CARGO_BUILD_TARGET:+--target $CARGO_BUILD_TARGET}
 }
 
 package() {
@@ -39,7 +39,9 @@ package() {
 
     local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
 
-    install -Dm755 target/release/soulseek-rs \
+    local binpath="target/release/soulseek-rs"
+    [ -n "${CARGO_BUILD_TARGET:-}" ] && binpath="target/$CARGO_BUILD_TARGET/release/soulseek-rs"
+    install -Dm755 "$binpath" \
         "$pkgdir$prefix/bin/soulseek-rs"
 
     install -Dm644 LICENSE \

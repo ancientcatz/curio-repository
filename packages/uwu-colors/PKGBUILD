@@ -27,7 +27,7 @@ noextract=()
 
 build() {
     cd "$srcdir/uwu_colors-$pkgver"
-    cargo build --release
+    cargo build --release ${CARGO_BUILD_TARGET:+--target $CARGO_BUILD_TARGET}
 }
 
 package() {
@@ -35,7 +35,9 @@ package() {
 
     local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
 
-    install -Dm755 target/release/uwu_colors \
+    local binpath="target/release/uwu_colors"
+    [ -n "${CARGO_BUILD_TARGET:-}" ] && binpath="target/$CARGO_BUILD_TARGET/release/uwu_colors"
+    install -Dm755 "$binpath" \
         "$pkgdir$prefix/bin/uwu_colors"
 
     install -Dm644 license \
