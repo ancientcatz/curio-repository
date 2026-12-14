@@ -49,9 +49,10 @@ case "$TARGET_ARCH" in
         ;;
 esac
 
-# The cross sysroot is baked into the Docker image at /opt/cross-sysroot.
-# It contains the target arch's ndk-sysroot (crtbegin_so.o, libc.so, etc.)
-SYSROOT="/opt/cross-sysroot"
+# The cross sysroot is baked into the Docker image at the Termux PREFIX.
+# Using $PREFIX/cross-sysroot instead of /opt/cross-sysroot because /opt
+# may not persist across Docker layers in the Termux container.
+SYSROOT="${PREFIX:-/data/data/com.termux/files/usr}/cross-sysroot"
 
 if [ ! -d "$SYSROOT" ]; then
     echo "setup-cross-native: sysroot not found at $SYSROOT" >&2

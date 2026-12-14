@@ -61,7 +61,7 @@ jobs:
             echo "Cross Rust std:"
             ls /data/data/com.termux/files/usr/lib/rustlib/ | grep -v "host\|emscripten\|wasm" || true
             echo "Cross sysroot:"
-            ls /opt/cross-sysroot/data/data/com.termux/files/usr/lib/*.o 2>/dev/null | head -5 || echo "  not found"
+            ls /data/data/com.termux/files/usr/cross-sysroot/data/data/com.termux/files/usr/lib/*.o 2>/dev/null | head -5 || echo "  not found"
             echo "Clang: $(clang --version | head -1)"
           '
 
