@@ -80,13 +80,13 @@ export OBJCOPY="llvm-objcopy"
 export OBJDUMP="llvm-objdump"
 
 # Rust cross-compilation: tell cargo the target and linker.
-# The -B flag redirects clang's search path for crt objects to the
-# cross-sysroot, preventing it from finding the host's x86_64 crt files.
-# Without -B, clang finds crtbegin_dynamic.o from its own lib dir
-# ($PREFIX/lib/) which is x86_64, causing linker incompatibility errors.
+# -nostartfiles prevents clang from auto-finding crtbegin_dynamic.o
+#   from its own resource dir (which is the HOST arch's version).
+# -nodefaultlibs prevents finding system libs from the host.
+# We explicitly pass the cross-sysroot's crt objects and lib paths.
 export CARGO_BUILD_TARGET="$RUST_TARGET"
 export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER="clang"
-export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=--target=$TRIPLE -C link-arg=--sysroot=$SYSROOT -C link-arg=-L$SYSROOT_LIB -C link-arg=-B$SYSROOT_LIB"
+export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=--target=$TRIPLE -C link-arg=--sysroot=$SYSROOT -C link-arg=-nostartfiles -C link-arg=-L$SYSROOT_LIB -C link-arg=$SYSROOT_LIB/crtbegin_dynamic.o -C link-arg=$SYSROOT_LIB/crtend_android.o"
 
 echo "setup-cross-native: configured for $TARGET_ARCH (triple=$TRIPLE, sysroot=$SYSROOT)" >&2
 EOF
