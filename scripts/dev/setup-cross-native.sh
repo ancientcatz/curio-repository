@@ -95,7 +95,7 @@ done
 # Create a clang wrapper that always uses the correct cross-compilation flags.
 # This bypasses clang's default library path logic, which always finds
 # HOST system libraries at /system/lib64/ even with --nostdlib.
-WRAPPER="/tmp/cross-clang-$TARGET_ARCH.sh"
+WRAPPER="${CURIO_ROOT:-$PWD}/.cross-clang-$TARGET_ARCH.sh"
 cat > "$WRAPPER" <<WRAPPER_EOF
 #!/bin/sh
 exec clang --target=$TRIPLE --sysroot=$SYSROOT -nostdlib -nostartfiles -L$SYSROOT_LIB "$@"
