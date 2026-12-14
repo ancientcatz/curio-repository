@@ -71,7 +71,7 @@ prepare() {
 
 build() {
     cd "$srcdir/$pkgname-$pkgver"
-    cargo build --release --features cli
+    cargo build --release --features cli ${CARGO_BUILD_TARGET:+--target $CARGO_BUILD_TARGET}
 }
 
 # check(): run the test suite.
@@ -93,7 +93,10 @@ package() {
 
     # The binary is at target/release/xmllint-rs (after the Cargo.toml
     # rename). Install it to $PREFIX/bin/.
-    install -Dm755 target/release/xmllint-rs \
+    # When cross-compiling, the binary is at target/<triple>/release/xmllint-rs
+    local binpath="target/release/xmllint-rs"
+    [ -n "${CARGO_BUILD_TARGET:-}" ] && binpath="target/$CARGO_BUILD_TARGET/release/xmllint-rs"
+    install -Dm755 "$binpath" \
         "$pkgdir$prefix/bin/xmllint-rs"
 
     # Install the license.

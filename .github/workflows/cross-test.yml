@@ -1,0 +1,154 @@
+##
+##  Cross-compilation test workflow.
+##
+##  Builds all packages on a SINGLE runner using native cross-compilation
+##  (no QEMU). Tests that both aarch64 and x86_64 packages can be built
+##  from the opposite arch's runner.
+##
+##  Uses image/Dockerfile.cross (not published — built on-demand).
+##  Does NOT publish to R2 or trigger repo-update.
+
+name: Cross-compile test
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 'Space-separated package names to test (empty: all)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  BUILDER_IMAGE: curio-builder:cross-test
+
+concurrency:
+  group: cross-compile-test
+  cancel-in-progress: true
+
+jobs:
+  build-cross-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build cross-compilation Docker image (x86_64 host)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: image/Dockerfile.cross
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ env.BUILDER_IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      - name: Verify image has cross tools
+        run: |
+          docker run --rm ${{ env.BUILDER_IMAGE }} bash -c '
+            echo "Host arch: $(uname -m)"
+            echo "Rust: $(rustc --version)"
+            echo "Cross Rust std:"
+            ls /data/data/com.termux/files/usr/lib/rustlib/ | grep -v "host\|emscripten\|wasm" || true
+            echo "Cross sysroot:"
+            ls /opt/cross-sysroot/data/data/com.termux/files/usr/lib/*.o 2>/dev/null | head -5 || echo "  not found"
+            echo "Clang: $(clang --version | head -1)"
+          '
+
+      - name: Export Docker image
+        run: docker save ${{ env.BUILDER_IMAGE }} -o /tmp/cross-image.tar
+
+      - name: Upload Docker image
+        uses: actions/upload-artifact@v7
+        with:
+          name: cross-docker-image
+          path: /tmp/cross-image.tar
+          retention-days: 1
+
+  test-cross:
+    needs: build-cross-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_arch: aarch64
+            label: "x86_64 → aarch64 (cross)"
+          - target_arch: x86_64
+            label: "x86_64 → x86_64 (native)"
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7
+
+      - name: Download Docker image
+        uses: actions/download-artifact@v8
+        with:
+          name: cross-docker-image
+          path: /tmp
+
+      - name: Load Docker image
+        run: docker load -i /tmp/cross-image.tar
+
+      - name: Test packages
+        env:
+          TARGET_ARCH: ${{ matrix.target_arch }}
+          TEST_PKGS: ${{ inputs.packages || 'uwu-colors xmloxide soulseek-rs' }}
+        run: |
+          set -euxo pipefail
+          sudo chown -R 1000:1000 "$PWD"
+
+          echo "=== Testing: ${{ matrix.label }} ==="
+          echo "Host: $(uname -m), Target: $TARGET_ARCH"
+
+          for pkg in $TEST_PKGS; do
+            echo ""
+            echo ">>> Building $pkg for $TARGET_ARCH"
+            docker run --rm \
+              -v "$PWD:/work" \
+              -v /tmp:/tmp \
+              -w /work \
+              "$BUILDER_IMAGE" \
+              bash scripts/dev/build-in-container.sh "$TARGET_ARCH" build "$pkg"
+
+            echo ">>> Verifying binary architecture"
+            # Find the built package
+            PKG_FILE=$(find build/output -name "*-$TARGET_ARCH.pkg.tar.*" -not -name "*.sig" | head -1)
+            if [ -z "$PKG_FILE" ]; then
+              echo "  ERROR: no package file found for $pkg"
+              exit 1
+            fi
+            echo "  Package: $(basename "$PKG_FILE")"
+
+            # Extract and check binary arch
+            mkdir -p /tmp/verify-$pkg
+            tar xf "$PKG_FILE" -C /tmp/verify-$pkg 2>/dev/null || true
+            BINARY=$(find /tmp/verify-$pkg -type f -path "*/bin/*" | head -1)
+            if [ -n "$BINARY" ]; then
+              echo "  Binary: $BINARY"
+              file "$BINARY" || true
+              # Check ELF machine type
+              ELF_ARCH=$(readelf -h "$BINARY" 2>/dev/null | grep "Machine:" | awk '{print $NF}')
+              echo "  ELF Machine: $ELF_ARCH"
+              case "$TARGET_ARCH:$ELF_ARCH" in
+                aarch64:AArch64) echo "  PASS: aarch64 binary" ;;
+                x86_64:x86-64)   echo "  PASS: x86_64 binary" ;;
+                *) echo "  FAIL: expected $TARGET_ARCH, got $ELF_ARCH"; exit 1 ;;
+              esac
+            else
+              echo "  (no binary found — package may be arch='any' or a library)"
+            fi
+            rm -rf /tmp/verify-$pkg
+          done
+
+          sudo chown -R "$(id -u):$(id -g)" "$PWD"

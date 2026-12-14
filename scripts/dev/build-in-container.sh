@@ -4,12 +4,10 @@
 #   docker run ... ghcr.io/ancientcatz/curio-builder:latest \
 #     bash scripts/dev/build-in-container.sh <arch> <build-cmd...>
 #
-# GPG key handling:
-#   - Imports the private key into an ISOLATED temporary GnuPG home
-#   - Verifies the expected primary key and signing subkey
-#   - Uses the signing subkey explicitly for package signatures
-#   - Cleans up the temporary GnuPG home after execution
-#   - Never exposes private key material in logs or artifacts
+# Supports both native builds (ARCH == HOST_ARCH) and native cross-
+# compilation (ARCH != HOST_ARCH) without QEMU. When cross-compiling,
+# the cross-target's sysroot and Rust std lib are already installed
+# in the Docker image (see image/Dockerfile.cross).
 
 set -euo pipefail
 
@@ -34,17 +32,24 @@ esac
 # with gpg --detach-sign). The private key is not needed during build.
 # Only the public key (/tmp/curio.pub.asc) is needed for the integration
 # test step (test-in-container.sh imports it for pacman-key --add).
-#
-# GPG_KEY_ID is still passed through so the test script can use it
-# for pacman-key --lsign-key.
 
 GPG_KEY_ID="${CURIO_GPG_KEY_ID:-}"
 
 # --- Cross-compilation setup ---
+#
+# When ARCH != HOST_ARCH, we use native cross-compilation:
+#   - C/C++: clang --target=<triple> --sysroot=/opt/cross-sysroot
+#   - Rust:  cargo build --target=<triple> with linker config
+#
+# The cross sysroot and Rust std lib are baked into the Docker image.
+# No QEMU, no runtime downloads.
 
 if [ "$ARCH" != "$HOST_ARCH" ]; then
-    echo "=== cross-compilation: host=$HOST_ARCH target=$ARCH ==="
-    if [ -f scripts/dev/setup-cross.sh ]; then
+    echo "=== native cross-compilation: host=$HOST_ARCH target=$ARCH ==="
+    if [ -f scripts/dev/setup-cross-native.sh ]; then
+        eval "$(bash scripts/dev/setup-cross-native.sh "$ARCH")"
+    elif [ -f scripts/dev/setup-cross.sh ]; then
+        echo "WARNING: setup-cross-native.sh not found, falling back to setup-cross.sh" >&2
         eval "$(bash scripts/dev/setup-cross.sh "$ARCH")"
     fi
 fi
