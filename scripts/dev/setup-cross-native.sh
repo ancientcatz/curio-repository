@@ -67,14 +67,28 @@ SYSROOT_LIB="$SYSROOT/data/data/com.termux/files/usr/lib"
 # We create minimal ELF stub shared libraries with the correct target
 # arch header. These stubs are empty — the actual libraries will be
 # provided at runtime on the target device.
-#
-# This runs in the SCRIPT BODY (before the heredoc), so $lib is a
-# real loop variable, not heredoc text.
+echo "setup-cross-native: creating stub shared libs in $SYSROOT_LIB" >&2
+ls "$SYSROOT_LIB"/crtbegin_dynamic.o >&2 2>/dev/null || echo "  WARNING: crtbegin_dynamic.o not found" >&2
 for lib in libc libdl libm liblog libunwind; do
     stub="$SYSROOT_LIB/lib${lib}.so"
-    if [ ! -f "$stub" ]; then
-        clang --target="$TRIPLE" -shared -nostdlib \
-            -o "$stub" -x c /dev/null 2>/dev/null || true
+    if [ -f "$stub" ]; then
+        echo "  $lib.so already exists ($(stat -c%s "$stub") bytes)" >&2
+    else
+        # Create an empty aarch64 shared library.
+        # Method: compile empty C source to object, then link as .so.
+        echo "" | clang --target="$TRIPLE" -c -o /tmp/empty_stub.o -x c - 2>/dev/null
+        if clang --target="$TRIPLE" -shared -nostdlib -o "$stub" /tmp/empty_stub.o 2>/dev/null; then
+            echo "  created $lib.so ($(stat -c%s "$stub") bytes)" >&2
+        else
+            echo "  FAILED to create $lib.so — trying alternative method" >&2
+            # Alternative: use ld.lld directly
+            if ld.lld --target="$TRIPLE" -shared -o "$stub" /tmp/empty_stub.o 2>/dev/null; then
+                echo "  created $lib.so via ld.lld ($(stat -c%s "$stub") bytes)" >&2
+            else
+                echo "  FAILED to create $lib.so — linker will use HOST libs" >&2
+            fi
+        fi
+        rm -f /tmp/empty_stub.o
     fi
 done
 
