@@ -92,6 +92,16 @@ for lib in libc libdl libm liblog libunwind; do
     fi
 done
 
+# Create a clang wrapper that always uses the correct cross-compilation flags.
+# This bypasses clang's default library path logic, which always finds
+# HOST system libraries at /system/lib64/ even with --nostdlib.
+WRAPPER="/tmp/cross-clang-$TARGET_ARCH.sh"
+cat > "$WRAPPER" <<WRAPPER_EOF
+#!/bin/sh
+exec clang --target=$TRIPLE --sysroot=$SYSROOT -nostdlib -nostartfiles -L$SYSROOT_LIB "$@"
+WRAPPER_EOF
+chmod +x "$WRAPPER"
+
 # Output env vars for the caller to eval.
 # All variables below are expanded by this script's shell.
 cat <<EOF
@@ -110,7 +120,7 @@ export RANLIB="llvm-ranlib"
 export OBJCOPY="llvm-objcopy"
 export OBJDUMP="llvm-objdump"
 export CARGO_BUILD_TARGET="$RUST_TARGET"
-export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER="clang"
-export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=--target=$TRIPLE -C link-arg=--sysroot=$SYSROOT -C link-arg=-nostartfiles -C link-arg=-Wl,--nostdlib -C link-arg=-L$SYSROOT_LIB -C link-arg=$SYSROOT_LIB/crtbegin_dynamic.o -C link-arg=$SYSROOT_LIB/crtend_android.o"
-echo "setup-cross-native: configured for $TARGET_ARCH (triple=$TRIPLE, sysroot=$SYSROOT)" >&2
+export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER="$WRAPPER"
+export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=$SYSROOT_LIB/crtbegin_dynamic.o -C link-arg=$SYSROOT_LIB/crtend_android.o"
+echo "setup-cross-native: configured for $TARGET_ARCH (triple=$TRIPLE, sysroot=$SYSROOT, linker=$WRAPPER)" >&2
 EOF
