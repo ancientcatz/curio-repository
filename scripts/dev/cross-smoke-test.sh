@@ -52,8 +52,8 @@ int main(void) {
 }
 EOF
 
-echo "--- compiling $SRC with: $CC $CFLAGS ---"
-if ! $CC $CFLAGS -o "$BIN" "$SRC"; then
+echo "--- compiling $SRC with: $CC $CFLAGS ${CRTBEGIN:-} $LDFLAGS ---"
+if ! $CC $CFLAGS ${CRTBEGIN:-} -o "$BIN" "$SRC" ${CRTEND:-} $LDFLAGS; then
     echo "FAIL: compilation failed" >&2
     exit 1
 fi

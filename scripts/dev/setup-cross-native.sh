@@ -98,14 +98,23 @@ done
 
 # Output env vars for the caller to eval.
 # All variables below are expanded by this script's shell.
+#
+# -nostartfiles is critical: without it, clang finds the HOST's
+# crtbegin_dynamic.o at <resource_dir>/../../crtbegin_dynamic.o
+# (because the resource dir is inside PREFIX/lib/clang/<ver>/).
+# Those HOST crt objects are the wrong ELF machine and the linker
+# rejects them. With -nostartfiles we suppress the automatic search
+# and pass the cross-target's crt objects explicitly in LDFLAGS.
 cat <<EOF
 export CROSS_TARGET="$TRIPLE"
 export CROSS_SYSROOT="$SYSROOT"
 export CC="clang --target=$TRIPLE --sysroot=$SYSROOT"
 export CXX="clang++ --target=$TRIPLE --sysroot=$SYSROOT"
-export CFLAGS="-O2 $EXTRA_CFLAGS --sysroot=$SYSROOT -L$SYSROOT_LIB"
-export CXXFLAGS="-O2 $EXTRA_CFLAGS --sysroot=$SYSROOT -L$SYSROOT_LIB"
-export LDFLAGS="-fPIC --sysroot=$SYSROOT -L$SYSROOT_LIB"
+export CFLAGS="-O2 $EXTRA_CFLAGS --sysroot=$SYSROOT -nostartfiles -L$SYSROOT_LIB"
+export CXXFLAGS="-O2 $EXTRA_CFLAGS --sysroot=$SYSROOT -nostartfiles -L$SYSROOT_LIB"
+export LDFLAGS="-fPIC --sysroot=$SYSROOT -nostartfiles -L$SYSROOT_LIB -Wl,--noinhibit-exec,--allow-shlib-undefined"
+export CRTBEGIN="$SYSROOT_LIB/crtbegin_dynamic.o"
+export CRTEND="$SYSROOT_LIB/crtend_android.o"
 export CARCH="$TARGET_ARCH"
 export STRIP="llvm-strip"
 export AR="llvm-ar"
