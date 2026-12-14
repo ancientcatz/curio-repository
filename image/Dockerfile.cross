@@ -104,17 +104,29 @@ RUN HOST_ARCH=$(uname -m) && \
     tar xf "$PKG_FILE" -C "$SYSROOT_DIR" --strip-components 0 && \
     rm -f "$PKG_FILE" && \
     chown -R 1000:1000 "$SYSROOT_DIR" && \
+    \
+    # Create a /usr symlink inside the sysroot so clang's --sysroot
+    # finds headers and libs at the paths it expects.
+    #
+    # clang --sysroot=<S> looks for headers at <S>/usr/include/ and
+    # libs at <S>/usr/lib/. But Termux's ndk-sysroot extracts to
+    # <S>/data/data/com.termux/files/usr/{include,lib}. Without this
+    # symlink, clang can't find stdio.h and other bionic headers.
+    ln -sfn data/data/com.termux/files/usr "$SYSROOT_DIR/usr" && \
     echo "Cross sysroot for $TARGET_ARCH installed at $SYSROOT_DIR" && \
     echo "Verifying crt objects:" && \
     ls "$SYSROOT_DIR/data/data/com.termux/files/usr/lib/crtbegin_dynamic.o" && \
     ls "$SYSROOT_DIR/data/data/com.termux/files/usr/lib/crtend_android.o" && \
+    echo "Verifying headers via /usr symlink:" && \
+    ls "$SYSROOT_DIR/usr/include/stdio.h" && \
     echo "Verification passed" && \
     \
-    # Create aarch64 stub shared libraries for missing system libs.
+    # Create stub shared libraries for missing system libs.
     # The ndk-sysroot doesn't include device-specific shared libraries
     # (libc.so, libdl.so, etc.). These are at /system/lib64/ on the
-    # device but are HOST arch (x86_64) in the Docker container.
-    # We create empty aarch64 stubs so the linker finds compatible libs.
+    # device but are HOST arch in the Docker container.
+    # We create empty cross-target stubs so the linker finds
+    # compatible libs (correct ELF machine type).
     SYSROOT_LIB="$SYSROOT_DIR/data/data/com.termux/files/usr/lib" && \
     TMPDIR=/data/data/com.termux/files/usr/tmp && \
     echo "" | clang --target="$TRIPLE" -c -o "$TMPDIR/empty_stub.o" -x c - && \
