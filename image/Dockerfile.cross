@@ -142,20 +142,7 @@ RUN HOST_ARCH=$(uname -m) && \
       fi; \
     done && \
     rm -f "$TMPDIR/empty_stub.o" && \
-    \
-    # Replace HOST system libs at /system/lib64/ with aarch64 stubs.
-    # The linker ALWAYS searches /system/lib64/ (hardcoded in Android's
-    # ld.lld). No clang flag (-nostdlib, -nodefaultlibs) can prevent
-    # this. The only fix: put aarch64-compatible stubs there.
-    echo "Replacing /system/lib64/ libs with aarch64 stubs:" && \
-    for lib in c dl m log unwind; do \
-      if [ -f "/system/lib64/lib${lib}.so" ]; then \
-        mv "/system/lib64/lib${lib}.so" "/system/lib64/lib${lib}.so.host"; \
-        clang --target="$TRIPLE" -shared -nostdlib -o "/system/lib64/lib${lib}.so" -x c /dev/null; \
-        echo "  replaced lib${lib}.so with aarch64 stub"; \
-      fi; \
-    done && \
-    echo "System libs replaced"
+    echo "Stub creation complete"
 USER 1000:1000
 
 WORKDIR /work
