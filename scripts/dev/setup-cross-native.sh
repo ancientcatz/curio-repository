@@ -81,13 +81,26 @@ export OBJCOPY="llvm-objcopy"
 export OBJDUMP="llvm-objdump"
 
 # Rust cross-compilation: tell cargo the target and linker.
-# Use -C link-self-contained=yes to tell rustc to use its own bundled
-# crt objects and linker, bypassing the system's clang/lld which finds
-# HOST arch system libraries (/system/lib64/libc.so etc).
-# This is the standard approach for cross-compiling Rust to Android.
+#
+# The fundamental problem: the Docker container only has the HOST arch's
+# Android system libraries (/system/lib64/libc.so etc). The cross-target's
+# ndk-sysroot doesn't include these — they're device-specific.
+#
+# Solution: create minimal aarch64 ELF stub shared libraries for the
+# missing system libs (libc, libdl, libm, liblog, libunwind). These
+# stubs have the correct ELF header so the linker accepts them as
+# compatible with aarch64. They're empty — the actual libraries will
+# be provided at runtime on the target device.
+for lib in libc libdl libm liblog libunwind; do
+    if [ ! -f "$SYSROOT_LIB/lib${lib}.so" ]; then
+        clang --target=$TRIPLE -shared -nostdlib \
+            -o "$SYSROOT_LIB/lib${lib}.so" -x c /dev/null 2>/dev/null || true
+    fi
+done
+
 export CARGO_BUILD_TARGET="$RUST_TARGET"
 export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER="clang"
-export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=--target=$TRIPLE -C link-arg=--sysroot=$SYSROOT -C link-self-contained=yes"
+export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=--target=$TRIPLE -C link-arg=--sysroot=$SYSROOT -C link-arg=-nostartfiles -C link-arg=-L$SYSROOT_LIB -C link-arg=$SYSROOT_LIB/crtbegin_dynamic.o -C link-arg=$SYSROOT_LIB/crtend_android.o"
 
 echo "setup-cross-native: configured for $TARGET_ARCH (triple=$TRIPLE, sysroot=$SYSROOT)" >&2
 EOF
