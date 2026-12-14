@@ -127,8 +127,22 @@ RUN HOST_ARCH=$(uname -m) && \
     echo "Downloaded $(stat -c%s "$CRT_FILE") bytes" && \
     tar xf "$CRT_FILE" -C "/data/data/com.termux/files/usr" --strip-components 0 && \
     rm -f "$CRT_FILE" && \
+    \
+    # The Termux libcompiler-rt package uses the "linux" layout:
+    #   clang/<ver>/lib/linux/libclang_rt.builtins-<arch>-android.a
+    # But clang --target=<triple> looks for the "triple" layout:
+    #   clang/<ver>/lib/<arch>-unknown-linux-android<api>/libclang_rt.builtins.a
+    # Create a symlink so clang finds the cross-target's builtins.
+    CLANG_LIB="/data/data/com.termux/files/usr/lib/clang/$CLANG_MAJOR/lib" && \
+    case "$TARGET_ARCH" in \
+      aarch64) CROSS_TRIPLE_DIR="aarch64-unknown-linux-android30" ;; \
+      x86_64)  CROSS_TRIPLE_DIR="x86_64-unknown-linux-android30" ;; \
+    esac && \
+    mkdir -p "$CLANG_LIB/$CROSS_TRIPLE_DIR" && \
+    ln -sfn "../linux/libclang_rt.builtins-${TARGET_ARCH}-android.a" \
+            "$CLANG_LIB/$CROSS_TRIPLE_DIR/libclang_rt.builtins.a" && \
     echo "Verifying cross-target builtins:" && \
-    ls /data/data/com.termux/files/usr/lib/clang/$CLANG_MAJOR/lib/*/libclang_rt.builtins.a 2>/dev/null | head -5 && \
+    ls -l "$CLANG_LIB/$CROSS_TRIPLE_DIR/libclang_rt.builtins.a" && \
     echo "libcompiler-rt extraction complete" && \
     \
     # Create a /usr symlink inside the sysroot so clang's --sysroot
