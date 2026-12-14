@@ -125,7 +125,7 @@ RUN HOST_ARCH=$(uname -m) && \
     CRT_FILE=/data/data/com.termux/files/usr/tmp/cross-crt.pkg.tar.xz && \
     curl -fsSL "$REPO_URL/$CRT_PKG" -o "$CRT_FILE" && \
     echo "Downloaded $(stat -c%s "$CRT_FILE") bytes" && \
-    tar xf "$CRT_FILE" -C "/data/data/com.termux/files/usr" --strip-components 0 && \
+    tar xf "$CRT_FILE" -C "/" --strip-components 0 && \
     rm -f "$CRT_FILE" && \
     \
     # The Termux libcompiler-rt package uses the "linux" layout:
@@ -141,8 +141,9 @@ RUN HOST_ARCH=$(uname -m) && \
     mkdir -p "$CLANG_LIB/$CROSS_TRIPLE_DIR" && \
     ln -sfn "../linux/libclang_rt.builtins-${TARGET_ARCH}-android.a" \
             "$CLANG_LIB/$CROSS_TRIPLE_DIR/libclang_rt.builtins.a" && \
-    echo "Verifying cross-target builtins:" && \
+    echo "Verifying cross-target builtins (symlink + target):" && \
     ls -l "$CLANG_LIB/$CROSS_TRIPLE_DIR/libclang_rt.builtins.a" && \
+    ls -l "$CLANG_LIB/linux/libclang_rt.builtins-${TARGET_ARCH}-android.a" && \
     echo "libcompiler-rt extraction complete" && \
     \
     # Create a /usr symlink inside the sysroot so clang's --sysroot
