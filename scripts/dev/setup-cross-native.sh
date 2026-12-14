@@ -84,10 +84,9 @@ export OBJDUMP="llvm-objdump"
 # cross-sysroot, preventing it from finding the host's x86_64 crt files.
 # Without -B, clang finds crtbegin_dynamic.o from its own lib dir
 # ($PREFIX/lib/) which is x86_64, causing linker incompatibility errors.
-SYSROOT_BIN="$SYSROOT/data/data/com.termux/files/usr/lib"
 export CARGO_BUILD_TARGET="$RUST_TARGET"
 export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER="clang"
-export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=--target=$TRIPLE -C link-arg=--sysroot=$SYSROOT -C link-arg=-L$SYSROOT_BIN -C link-arg=-B$SYSROOT_BIN"
+export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=--target=$TRIPLE -C link-arg=--sysroot=$SYSROOT -C link-arg=-L$SYSROOT_LIB -C link-arg=-B$SYSROOT_LIB"
 
 echo "setup-cross-native: configured for $TARGET_ARCH (triple=$TRIPLE, sysroot=$SYSROOT)" >&2
 EOF
