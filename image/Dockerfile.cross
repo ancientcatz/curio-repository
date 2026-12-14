@@ -80,10 +80,10 @@ USER root
 RUN HOST_ARCH=$(uname -m) && \
     if [ "$HOST_ARCH" = "x86_64" ]; then \
       TARGET_ARCH="aarch64"; \
-      TRIPLE="aarch64-linux-android"; \
+      TRIPLE="aarch64-linux-android30"; \
     else \
       TARGET_ARCH="x86_64"; \
-      TRIPLE="x86_64-linux-android"; \
+      TRIPLE="x86_64-linux-android30"; \
     fi && \
     SYSROOT_DIR="/data/data/com.termux/files/usr/cross-sysroot" && \
     mkdir -p "$SYSROOT_DIR" && \

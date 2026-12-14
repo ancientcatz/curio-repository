@@ -34,12 +34,15 @@ PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 
 case "$TARGET_ARCH" in
     aarch64)
-        TRIPLE="aarch64-linux-android"
+        # Clang needs a VERSIONED Android triple (e.g. ...-android30)
+        # because bionic's <sys/cdefs.h> errors out on unversioned
+        # ones. Rust uses the unversioned form.
+        TRIPLE="aarch64-linux-android30"
         RUST_TARGET="aarch64-linux-android"
         EXTRA_CFLAGS="-fPIC"
         ;;
     x86_64)
-        TRIPLE="x86_64-linux-android"
+        TRIPLE="x86_64-linux-android30"
         RUST_TARGET="x86_64-linux-android"
         EXTRA_CFLAGS="-fPIC"
         ;;
@@ -113,5 +116,5 @@ export OBJDUMP="llvm-objdump"
 export CARGO_BUILD_TARGET="$RUST_TARGET"
 export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER="clang"
 export CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_RUSTFLAGS="-C link-arg=--target=$TRIPLE -C link-arg=--sysroot=$SYSROOT -C link-arg=-nostartfiles -C link-arg=-Wl,--noinhibit-exec,--allow-shlib-undefined -C link-arg=-L$SYSROOT_LIB -C link-arg=$SYSROOT_LIB/crtbegin_dynamic.o -C link-arg=$SYSROOT_LIB/crtend_android.o"
-echo "setup-cross-native: configured for $TARGET_ARCH (triple=$TRIPLE, sysroot=$SYSROOT)" >&2
+echo "setup-cross-native: configured for $TARGET_ARCH (clang_triple=$TRIPLE, rust_target=$RUST_TARGET, sysroot=$SYSROOT)" >&2
 EOF
