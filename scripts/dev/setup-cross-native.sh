@@ -24,8 +24,9 @@ case "$HOST_ARCH" in
 esac
 
 if [ "$TARGET_ARCH" = "$HOST_ARCH" ]; then
-    echo "echo 'setup-cross-native: target equals host; no cross needed'" >&2
-    echo "exit 0"
+    # Native build — no cross env needed. Emit a comment so the eval
+    # is a no-op rather than exiting the caller's shell.
+    echo "# setup-cross-native: target equals host ($HOST_ARCH); no cross env needed"
     exit 0
 fi
 

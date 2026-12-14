@@ -1,51 +1,49 @@
 # Dockerfile for native cross-compilation testing.
 #
 # Extends termux/termux-docker-pacman with:
-#   - Host arch's native toolchain (clang, rust, ndk-sysroot)
-#   - Cross-target's ndk-sysroot and Rust std lib
+#   - Host arch's native C/C++ toolchain (clang, ndk-sysroot)
+#   - Cross-target's ndk-sysroot (downloaded and extracted)
 #   - All build tools needed by our packages
 #
-# This image can build BOTH arches natively (host) and via cross-
-# compilation (target) without QEMU.
+# Rust is deliberately NOT included. This image tests the C/C++
+# cross-compilation infrastructure only (clang --target, --sysroot,
+# stub libs). Rust cross-compilation is tested separately once this
+# image is verified working.
+#
+# This image is arch-agnostic: the same Dockerfile builds correctly
+# on both linux/amd64 and linux/arm64 platforms. The RUN steps detect
+# the host arch at build time and download the OPPOSITE arch's
+# ndk-sysroot.
 #
 # Build for testing (no publish):
 #   docker buildx build \
 #     --platform linux/amd64 \
-#     -t curio-builder:cross-test \
+#     -t curio-builder:cross-test-amd64 \
 #     -f image/Dockerfile.cross .
 #
 #   docker buildx build \
 #     --platform linux/arm64 \
-#     -t curio-builder:cross-test \
+#     -t curio-builder:cross-test-arm64 \
 #     -f image/Dockerfile.cross .
 
 FROM termux/termux-docker-pacman:latest
 
 USER 1000:1000
 
-# Install host toolchain + cross-compilation support.
+# Install host C/C++ toolchain + cross-compilation support.
 #
 # The host arch gets:
 #   - clang (universal cross-compiler via --target=<triple>)
-#   - rust (host toolchain)
 #   - ndk-sysroot (host arch's C/C++ headers and libs)
-#   - rust-std-<cross-target> (Rust std lib for the OTHER arch)
 #
-# Both arches' ndk-sysroot are needed:
-#   - Host ndk-sysroot: already installed via the base image or here
-#   - Target ndk-sysroot: downloaded from the target arch's repo
+# The cross-target's ndk-sysroot is downloaded below (can't install
+# via pacman — it conflicts with the host's).
 #
 # For a x86_64 host building aarch64:
-#   rust-std-aarch64-linux-android provides the Rust std for aarch64
 #   ndk-sysroot (aarch64) provides crtbegin_so.o, libc.so, etc.
 #
 # For an aarch64 host building x86_64:
-#   rust-std-x86-64-linux-android provides the Rust std for x86_64
 #   ndk-sysroot (x86_64) provides crtbegin_so.o, libc.so, etc.
-#
-# The ndk-sysroot package from the OTHER arch can't be installed via
-# pacman directly (it conflicts with the host's). We download and
-# extract it to /opt/cross-sysroot instead.
 
 RUN pacman -Sy --noconfirm --needed \
       clang \
@@ -66,23 +64,8 @@ RUN pacman -Sy --noconfirm --needed \
       ccache \
       ndk-sysroot \
       awscli \
-      rust \
  && pacman -Scc --noconfirm \
  && rm -rf /data/data/com.termux/files/usr/var/cache/pacman/pkg/*
-
-# Install cross-target Rust std library.
-# The package name depends on the host arch:
-#   On x86_64:  rust-std-aarch64-linux-android
-#   On aarch64: rust-std-x86-64-linux-android
-# We install whichever is available for the current host arch.
-RUN HOST_ARCH=$(uname -m) && \
-    if [ "$HOST_ARCH" = "x86_64" ]; then \
-      pacman -Sy --noconfirm --needed rust-std-aarch64-linux-android; \
-    elif [ "$HOST_ARCH" = "aarch64" ]; then \
-      pacman -Sy --noconfirm --needed rust-std-x86-64-linux-android; \
-    fi && \
-    pacman -Scc --noconfirm && \
-    rm -rf /data/data/com.termux/files/usr/var/cache/pacman/pkg/*
 
 # Download and extract the cross-target's ndk-sysroot.
 # This provides crtbegin_so.o, libc.so, and other arch-specific stubs
