@@ -244,7 +244,7 @@ EOF
 # section with llvm tools so the SHA-256 is deterministic across
 # runs. (Zig's --strip flag isn't available in all versions, so
 # we use llvm-strip / llvm-objcopy which are always present.)
-if zig build-exe -target "$ZIG_TARGET" hello.zig 2>zig.err; then
+if zig build-exe -target "$ZIG_TARGET" -O ReleaseSmall hello.zig 2>zig.err; then
     # Aggressively strip non-deterministic content:
     # --strip-all removes debug info + symbols
     # Remove .comment (compiler version/path), all .note.* sections
