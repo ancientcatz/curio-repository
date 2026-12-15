@@ -161,7 +161,7 @@ EOF
 # We also pass -L for the sysroot lib dir so the linker finds
 # libunwind.a (which clang's Android driver links internally).
 if [ -n "${CROSS_TARGET:-}" ] && [ -n "${CROSS_SYSROOT:-}" ]; then
-    GO_CC="clang --target=${CROSS_TARGET} --sysroot=${CROSS_SYSROOT} -nostartfiles"
+    GO_CC="clang --target=${CROSS_TARGET} --sysroot=${CROSS_SYSROOT} -nostartfiles -Qunused-arguments"
     GO_LDFLAGS="-fPIC -L${CROSS_SYSROOT}/data/data/com.termux/files/usr/lib"
 else
     GO_CC="clang"
