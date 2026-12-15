@@ -1,0 +1,4 @@
+[git-xet]
+source = "github"
+github = "huggingface/xet-core"
+use_max_tag = true

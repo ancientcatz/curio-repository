@@ -1,0 +1,83 @@
+# Maintainer: Líng Yì <ancientcatz@proton.me>
+# Contributor: Líng Yì <ancientcatz@proton.me>
+#
+# git-xet — Git LFS compatible command-line tool for Xet storage.
+#
+# This is a Rust workspace (xet-core) with the git-xet binary in the
+# git_xet crate. The binary is the git remote helper that provides
+# Xet-backed deduplicated storage for Git repositories.
+#
+# Built with vendored libgit2 and vendored OpenSSL so the build is
+# self-contained and works for both native and cross-compilation
+# without needing arch-specific system libraries.
+#
+# Runtime deps: git (for the git remote helper protocol) and git-lfs
+# (git-xet is LFS-compatible and integrates with LFS workflows).
+
+pkgname=git-xet
+pkgver=1.8.2
+pkgrel=0
+pkgdesc="Git LFS compatible command-line tool for Xet storage (Hugging Face)"
+arch=('aarch64' 'x86_64')
+url="https://github.com/huggingface/xet-core"
+license=('Apache-2.0')
+groups=()
+
+# Runtime dependencies.
+# git: git-xet is a git extension (git-remote-xet, git-xet filter)
+# git-lfs: git-xet is LFS-compatible and coexists with LFS workflows
+depends=('git' 'git-lfs')
+
+# Build dependencies.
+# rust: cargo + rustc
+# clang: C/C++ compiler for vendored libgit2 and OpenSSL
+# make:  used by OpenSSL's build system
+# cmake: used by libgit2-sys to build vendored libgit2
+makedepends=('rust' 'clang' 'make' 'cmake')
+
+conflicts=()
+replaces=()
+provides=()
+
+source=("https://github.com/huggingface/xet-core/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('5d1218d730f0b09007eb8472a81cb392cb587cab5b4a8abb93e7fb71c05bfe35')
+noextract=()
+
+build() {
+    cd "$srcdir/xet-core-$pkgver"
+
+    # Build the git-xet binary with vendored libgit2 and vendored
+    # OpenSSL. This avoids needing system libgit2/openssl packages
+    # for each target arch and makes cross-compilation work.
+    #
+    # -p git_xet:  build only the git_xet crate (not the whole workspace)
+    # --bin git-xet: build only the git-xet binary
+    # --features git2-vendored-openssl: enable vendored OpenSSL
+    # --features git2/vendored-libgit2: enable vendored libgit2
+    cargo build --release -p git_xet --bin git-xet \
+        --features "git2-vendored-openssl,git2/vendored-libgit2" \
+        ${CARGO_BUILD_TARGET:+--target $CARGO_BUILD_TARGET}
+}
+
+package() {
+    cd "$srcdir/xet-core-$pkgver"
+
+    local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+
+    # Locate the built binary.
+    # When cross-compiling, cargo puts it in target/<triple>/release/.
+    # When building natively, it's in target/release/.
+    local binpath="target/release/git-xet"
+    [ -n "${CARGO_BUILD_TARGET:-}" ] && binpath="target/$CARGO_BUILD_TARGET/release/git-xet"
+
+    install -Dm755 "$binpath" \
+        "$pkgdir$prefix/bin/git-xet"
+
+    # Install the git-xet binary also as git-remote-xet, since git
+    # looks for git-remote-<protocol> helpers. git-xet registers
+    # itself as a remote helper for the "xet" protocol.
+    ln -s git-xet "$pkgdir$prefix/bin/git-remote-xet"
+
+    install -Dm644 LICENSE \
+        "$pkgdir$prefix/share/licenses/$pkgname/LICENSE"
+}

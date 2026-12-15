@@ -1,0 +1,18 @@
+pkgbase = git-xet
+	pkgdesc = Git LFS compatible command-line tool for Xet storage (Hugging Face)
+	pkgver = 1.8.2
+	pkgrel = 0
+	url = https://github.com/huggingface/xet-core
+	arch = aarch64
+	arch = x86_64
+	license = Apache-2.0
+	depends = git
+	depends = git-lfs
+	makedepends = rust
+	makedepends = clang
+	makedepends = make
+	makedepends = cmake
+	source = https://github.com/huggingface/xet-core/archive/refs/tags/v1.8.2.tar.gz
+	sha256sums = 5d1218d730f0b09007eb8472a81cb392cb587cab5b4a8abb93e7fb71c05bfe35
+
+pkgname = git-xet
