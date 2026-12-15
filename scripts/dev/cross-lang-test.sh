@@ -168,8 +168,9 @@ else
     GO_LDFLAGS="-fPIC"
 fi
 if GOOS=android GOARCH="$GOARCH" CGO_ENABLED=1 CC="$GO_CC" \
-    CGO_CFLAGS="-fPIC" CGO_LDFLAGS="$GO_LDFLAGS" \
-    go build -o hello_go hello.go 2>go.err; then
+    CGO_CFLAGS="-fPIC -g0" CGO_LDFLAGS="$GO_LDFLAGS" \
+    go build -trimpath -ldflags="-buildid=" -buildvcs=false \
+    -o hello_go hello.go 2>go.err; then
     SHA=$(sha256sum hello_go | awk '{print $1}')
     add_result "Go" "OK" "$SHA" "$WORKDIR/hello_go"
     echo "  OK  $SHA"
@@ -234,7 +235,12 @@ pub fn main() !void {
 EOF
 # Zig has built-in cross-compilation via -target.
 # It bundles its own libc, so no external sysroot is needed.
-if zig build-exe -target "$ZIG_TARGET" hello.zig 2>zig.err; then
+# --strip removes debug info (which contains non-deterministic file
+# paths). We also strip the .note.gnu.build-id section with
+# llvm-objcopy so the ELF build ID (a hash of build inputs that
+# changes per run) doesn't make the checksum non-deterministic.
+if zig build-exe -target "$ZIG_TARGET" --strip hello.zig 2>zig.err; then
+    llvm-objcopy --remove-section .note.gnu.build-id hello 2>/dev/null || true
     SHA=$(sha256sum hello | awk '{print $1}')
     add_result "Zig" "OK" "$SHA" "$WORKDIR/hello"
     echo "  OK  $SHA"
