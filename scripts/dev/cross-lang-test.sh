@@ -154,13 +154,19 @@ EOF
 # point CC at a MINIMAL cross-compiler (just --target + --sysroot).
 # We don't use the full $CC from setup-cross-native.sh because its
 # CFLAGS include -nostartfiles which conflicts with Go's cgo linking.
+# Instead we use a minimal clang with just --target + --sysroot.
+# We also pass -L for the sysroot lib dir explicitly, because clang's
+# Android driver adds -l:libunwind.a internally but doesn't always
+# add the sysroot's lib path to the linker search path.
 if [ -n "${CROSS_TARGET:-}" ] && [ -n "${CROSS_SYSROOT:-}" ]; then
     GO_CC="clang --target=${CROSS_TARGET} --sysroot=${CROSS_SYSROOT}"
+    GO_LDFLAGS="-fPIC -L${CROSS_SYSROOT}/data/data/com.termux/files/usr/lib"
 else
     GO_CC="clang"
+    GO_LDFLAGS="-fPIC"
 fi
 if GOOS=android GOARCH="$GOARCH" CGO_ENABLED=1 CC="$GO_CC" \
-    CGO_CFLAGS="-fPIC" CGO_LDFLAGS="-fPIC" \
+    CGO_CFLAGS="-fPIC" CGO_LDFLAGS="$GO_LDFLAGS" \
     go build -o hello_go hello.go 2>go.err; then
     SHA=$(sha256sum hello_go | awk '{print $1}')
     add_result "Go" "OK" "$SHA" "$WORKDIR/hello_go"
