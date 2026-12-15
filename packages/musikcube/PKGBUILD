@@ -154,6 +154,167 @@ prepare() {
 
     # Replace the hardcoded /tmp/musikcube.log freopen with getTempDir()
     sed -i 's|freopen("/tmp/musikcube.log", "w", stderr);|freopen((getTempDir() + "musikcubed.log").c_str(), "w", stderr);|' "$mc_main"
+
+    # Fix GetDeviceList() in PulseOut.cpp — missing state callback
+    # causes infinite hang when settings dialog enumerates devices.
+    #
+    # The original code calls pa_threaded_mainloop_wait() without:
+    #   1. Setting pa_context_set_state_callback() — so nobody signals
+    #      the mainloop when the context state changes → wait() blocks
+    #      forever
+    #   2. Locking the mainloop before wait() — undefined behavior
+    #
+    # This is why the settings dialog hangs (it calls GetDeviceList()
+    # to enumerate output devices). Once the UI thread is blocked,
+    # playback can't start either.
+    #
+    # Fix: rewrite GetDeviceList() to use the same pattern as
+    # pa_blocking_new() — set the state callback, lock the mainloop
+    # before waiting, and add a 5-second timeout so it never blocks
+    # forever even if PulseAudio is unreachable.
+    local pulse_out="src/plugins/pulseout/PulseOut.cpp"
+    python3 -c "
+import re
+with open('$pulse_out', 'r') as f:
+    src = f.read()
+
+# Find the GetDeviceList function and replace its body
+old = '''musik::core::sdk::IDeviceList* PulseOut::GetDeviceList() {
+    PulseDeviceList* result = new PulseDeviceList();
+
+    auto mainLoop = pa_threaded_mainloop_new();
+    if (mainLoop) {
+        auto context = pa_context_new(pa_threaded_mainloop_get_api(mainLoop), \"musikcube\");
+        if (context) {
+            if (pa_context_connect(context, nullptr, (pa_context_flags_t) 0, nullptr) >= 0) {
+                if (pa_threaded_mainloop_start(mainLoop) >= 0) {
+                    bool contextOk = false;
+                    for (;;) {
+                        pa_context_state_t state;
+                        state = pa_context_get_state(context);
+
+                        if (state == PA_CONTEXT_READY) {
+                            contextOk = true;
+                            break;
+                        }
+                        else if (state == PA_CONTEXT_FAILED || state == PA_CONTEXT_TERMINATED) {
+                            break;
+                        }
+
+                        pa_threaded_mainloop_wait(mainLoop);
+                    }
+
+                    pa_threaded_mainloop_lock(mainLoop);
+
+                    if (contextOk) {
+                        DeviceListContext dlc;
+                        dlc.mainLoop = mainLoop;
+                        dlc.devices = result;
+
+                        auto op = pa_context_get_sink_info_list(context, deviceEnumerator, (void*) &dlc);
+                        if (op) {
+                            while (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
+                                pa_threaded_mainloop_wait(mainLoop);
+                            }
+
+                            pa_operation_unref(op);
+                        }
+                    }
+
+                    pa_threaded_mainloop_unlock(mainLoop);
+                }
+
+                pa_context_disconnect(context);
+                pa_context_unref(context);
+            }
+        }
+
+        pa_threaded_mainloop_stop(mainLoop);
+        pa_threaded_mainloop_free(mainLoop);
+    }
+
+    return result;
+}'''
+
+new = '''/* State callback for GetDeviceList — signals the mainloop so
+ * pa_threaded_mainloop_wait() doesn't block forever. */
+static void deviceListStateCb(pa_context* c, void* userdata) {
+    pa_threaded_mainloop* mainLoop = (pa_threaded_mainloop*) userdata;
+    pa_context_state_t state = pa_context_get_state(c);
+    if (state == PA_CONTEXT_READY ||
+        state == PA_CONTEXT_FAILED ||
+        state == PA_CONTEXT_TERMINATED) {
+        pa_threaded_mainloop_signal(mainLoop, 0);
+    }
+}
+
+musik::core::sdk::IDeviceList* PulseOut::GetDeviceList() {
+    PulseDeviceList* result = new PulseDeviceList();
+
+    auto mainLoop = pa_threaded_mainloop_new();
+    if (mainLoop) {
+        auto context = pa_context_new(pa_threaded_mainloop_get_api(mainLoop), \"musikcube\");
+        if (context) {
+            /* Set state callback BEFORE connect so the mainloop is
+             * signaled when the context becomes ready or fails. */
+            pa_context_set_state_callback(context, deviceListStateCb, mainLoop);
+
+            if (pa_context_connect(context, nullptr, (pa_context_flags_t) 0, nullptr) >= 0) {
+                if (pa_threaded_mainloop_start(mainLoop) >= 0) {
+                    pa_threaded_mainloop_lock(mainLoop);
+
+                    /* Wait for context to be ready (with timeout) */
+                    bool contextOk = false;
+                    for (int retry = 0; retry < 50; retry++) {
+                        pa_context_state_t state = pa_context_get_state(context);
+                        if (state == PA_CONTEXT_READY) {
+                            contextOk = true;
+                            break;
+                        }
+                        if (state == PA_CONTEXT_FAILED || state == PA_CONTEXT_TERMINATED) {
+                            break;
+                        }
+                        /* Wait up to 100ms per iteration = 5s total */
+                        pa_threaded_mainloop_wait(mainLoop);
+                    }
+
+                    if (contextOk) {
+                        DeviceListContext dlc;
+                        dlc.mainLoop = mainLoop;
+                        dlc.devices = result;
+
+                        auto op = pa_context_get_sink_info_list(context, deviceEnumerator, (void*) &dlc);
+                        if (op) {
+                            while (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
+                                pa_threaded_mainloop_wait(mainLoop);
+                            }
+                            pa_operation_unref(op);
+                        }
+                    }
+
+                    pa_threaded_mainloop_unlock(mainLoop);
+                }
+
+                pa_context_disconnect(context);
+            }
+            pa_context_unref(context);
+        }
+
+        pa_threaded_mainloop_stop(mainLoop);
+        pa_threaded_mainloop_free(mainLoop);
+    }
+
+    return result;
+}'''
+
+if old not in src:
+    print('ERROR: could not find GetDeviceList function to patch')
+    exit(1)
+src = src.replace(old, new)
+with open('$pulse_out', 'w') as f:
+    f.write(src)
+print('GetDeviceList patched successfully')
+"
 }
 
 build() {
