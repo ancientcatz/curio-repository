@@ -152,14 +152,16 @@ EOF
 # On android/amd64, Go requires cgo (external linking) — the
 # internal linker only supports android/arm64. We enable cgo and
 # point CC at a MINIMAL cross-compiler (just --target + --sysroot).
-# We don't use the full $CC from setup-cross-native.sh because its
-# CFLAGS include -nostartfiles which conflicts with Go's cgo linking.
-# Instead we use a minimal clang with just --target + --sysroot.
-# We also pass -L for the sysroot lib dir explicitly, because clang's
-# Android driver adds -l:libunwind.a internally but doesn't always
-# add the sysroot's lib path to the linker search path.
+# We use a minimal clang with --target, --sysroot, AND -nostartfiles.
+# -nostartfiles is needed because clang's resource dir is inside
+# PREFIX/lib/clang/<ver>/, and ../../crtbegin_dynamic.o resolves to
+# the HOST's crt objects (wrong ELF machine). Without -nostartfiles,
+# clang adds those HOST crt objects and the linker rejects them.
+# Go's linker adds its own startup code, so -nostartfiles is safe.
+# We also pass -L for the sysroot lib dir so the linker finds
+# libunwind.a (which clang's Android driver links internally).
 if [ -n "${CROSS_TARGET:-}" ] && [ -n "${CROSS_SYSROOT:-}" ]; then
-    GO_CC="clang --target=${CROSS_TARGET} --sysroot=${CROSS_SYSROOT}"
+    GO_CC="clang --target=${CROSS_TARGET} --sysroot=${CROSS_SYSROOT} -nostartfiles"
     GO_LDFLAGS="-fPIC -L${CROSS_SYSROOT}/data/data/com.termux/files/usr/lib"
 else
     GO_CC="clang"
