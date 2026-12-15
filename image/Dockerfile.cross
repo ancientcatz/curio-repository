@@ -189,6 +189,18 @@ RUN HOST_ARCH=$(uname -m) && \
         echo "Created stub: lib${lib}.so ($(stat -c%s "$SYSROOT_LIB/lib${lib}.so") bytes)"; \
       fi; \
     done && \
+    \
+    # Create a stub libunwind.a (static archive).
+    # Go's Android cgo runtime explicitly links -l:libunwind.a, but
+    # the ndk-sysroot doesn't include it. Without this stub, Go
+    # cross-compilation fails with:
+    #   ld.lld: error: unable to find library -l:libunwind.a
+    # The stub is an empty archive — Go's runtime references unwind
+    # symbols, but they're resolved at runtime by the Android system.
+    if [ ! -f "$SYSROOT_LIB/libunwind.a" ]; then \
+      llvm-ar rc "$SYSROOT_LIB/libunwind.a" "$TMPDIR/empty_stub.o"; \
+      echo "Created stub: libunwind.a ($(stat -c%s "$SYSROOT_LIB/libunwind.a") bytes)"; \
+    fi && \
     rm -f "$TMPDIR/empty_stub.o" && \
     echo "Stub creation complete"
 USER 1000:1000
