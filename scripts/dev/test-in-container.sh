@@ -236,7 +236,8 @@ if pacman -Q musikcube >/dev/null 2>&1; then
     fi
 
     # Check that musikcubed --help runs without crashing (it prints
-    # the lockfile path, which should no longer reference /tmp)
+    # the lockfile path, which should use $TMPDIR or $PREFIX/tmp,
+    # not /tmp or ~/.config)
     if [ -f "$MC_DIR/musikcubed" ]; then
         DAEMON_OUTPUT=$(LD_LIBRARY_PATH="$MC_DIR" "$MC_DIR/musikcubed" --help 2>&1 || true)
         if echo "$DAEMON_OUTPUT" | grep -q "/tmp/musikcubed.lock"; then
@@ -244,7 +245,17 @@ if pacman -Q musikcube >/dev/null 2>&1; then
             echo "  The /tmp path patch was not applied correctly." >&2
             exit 1
         fi
-        echo "  musikcubed lockfile path: patched (no /tmp)"
+        if echo "$DAEMON_OUTPUT" | grep -q "\.config/musikcube"; then
+            echo "ERROR: musikcubed lockfile/log should use \$TMPDIR, not ~/.config" >&2
+            exit 1
+        fi
+        # Verify it uses $TMPDIR or the Termux tmp path
+        if echo "$DAEMON_OUTPUT" | grep -qE "usr/tmp|TMPDIR"; then
+            echo "  musikcubed lockfile path: uses \$TMPDIR (OK)"
+        else
+            echo "WARNING: could not verify lockfile uses \$TMPDIR" >&2
+            echo "  daemon output: $DAEMON_OUTPUT" >&2
+        fi
     fi
 
     echo "--- musikcube: plugin layout verified ---"
