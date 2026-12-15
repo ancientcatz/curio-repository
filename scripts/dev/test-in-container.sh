@@ -240,8 +240,10 @@ if pacman -Q musikcube >/dev/null 2>&1; then
     # not /tmp or ~/.config)
     if [ -f "$MC_DIR/musikcubed" ]; then
         DAEMON_OUTPUT=$(LD_LIBRARY_PATH="$MC_DIR:$PREFIX/lib" "$MC_DIR/musikcubed" --help 2>&1 || true)
-        if echo "$DAEMON_OUTPUT" | grep -q "/tmp/musikcubed.lock"; then
-            echo "ERROR: musikcubed still references /tmp/musikcubed.lock" >&2
+        # Check for the old hardcoded /tmp/ path (must be at start of path,
+        # not a substring like usr/tmp/)
+        if echo "$DAEMON_OUTPUT" | grep -q 'lockfile at: /tmp/'; then
+            echo "ERROR: musikcubed still uses hardcoded /tmp/ path" >&2
             echo "  The /tmp path patch was not applied correctly." >&2
             exit 1
         fi
