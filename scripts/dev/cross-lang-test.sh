@@ -151,20 +151,23 @@ EOF
 # Go has built-in cross-compilation via GOOS/GOARCH.
 # On android/amd64, Go requires cgo (external linking) — the
 # internal linker only supports android/arm64. We enable cgo and
-# point CC at the cross-compiler from setup-cross-native.sh.
-# On android/arm64, cgo also works, so we use it uniformly.
-if [ "$TARGET_ARCH" != "$HOST_ARCH" ]; then
-    GO_ENV="GOOS=android GOARCH=$GOARCH CGO_ENABLED=1 CC=$CC"
+# point CC at a MINIMAL cross-compiler (just --target + --sysroot).
+# We don't use the full $CC from setup-cross-native.sh because its
+# CFLAGS include -nostartfiles which conflicts with Go's cgo linking.
+if [ -n "${CROSS_TARGET:-}" ] && [ -n "${CROSS_SYSROOT:-}" ]; then
+    GO_CC="clang --target=${CROSS_TARGET} --sysroot=${CROSS_SYSROOT}"
 else
-    GO_ENV="GOOS=android GOARCH=$GOARCH CGO_ENABLED=1 CC=${CC:-clang}"
+    GO_CC="clang"
 fi
-if env $GO_ENV go build -o hello_go hello.go 2>go.err; then
+if GOOS=android GOARCH="$GOARCH" CGO_ENABLED=1 CC="$GO_CC" \
+    CGO_CFLAGS="-fPIC" CGO_LDFLAGS="-fPIC" \
+    go build -o hello_go hello.go 2>go.err; then
     SHA=$(sha256sum hello_go | awk '{print $1}')
     add_result "Go" "OK" "$SHA" "$WORKDIR/hello_go"
     echo "  OK  $SHA"
 else
     add_result "Go" "FAIL" "" ""
-    echo "  FAIL  $(head -1 go.err)"
+    echo "  FAIL  $(head -5 go.err)"
 fi
 
 # ============================================================
