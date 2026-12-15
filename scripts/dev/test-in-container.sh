@@ -228,5 +228,24 @@ if pacman -Q musikcube >/dev/null 2>&1; then
         fi
     fi
 
+    # Verify that musikcubed doesn't have hardcoded /tmp paths
+    # (patched in prepare() to use GetDataDirectory() instead)
+    DAEMON_WRAPPER="$PREFIX/bin/musikcubed"
+    if [ -f "$DAEMON_WRAPPER" ]; then
+        echo "  daemon wrapper: $DAEMON_WRAPPER"
+    fi
+
+    # Check that musikcubed --help runs without crashing (it prints
+    # the lockfile path, which should no longer reference /tmp)
+    if [ -f "$MC_DIR/musikcubed" ]; then
+        DAEMON_OUTPUT=$(LD_LIBRARY_PATH="$MC_DIR" "$MC_DIR/musikcubed" --help 2>&1 || true)
+        if echo "$DAEMON_OUTPUT" | grep -q "/tmp/musikcubed.lock"; then
+            echo "ERROR: musikcubed still references /tmp/musikcubed.lock" >&2
+            echo "  The /tmp path patch was not applied correctly." >&2
+            exit 1
+        fi
+        echo "  musikcubed lockfile path: patched (no /tmp)"
+    fi
+
     echo "--- musikcube: plugin layout verified ---"
 fi

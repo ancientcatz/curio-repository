@@ -31,7 +31,7 @@
 
 pkgname=musikcube
 pkgver=3.0.5
-pkgrel=2
+pkgrel=3
 pkgdesc="Terminal-based audio engine, library, player and server (PulseAudio output)"
 arch=('aarch64' 'x86_64')
 url="https://github.com/clangen/musikcube"
@@ -123,6 +123,37 @@ prepare() {
             chmod +x "$script"
         fi
     done
+
+    # Patch hardcoded /tmp paths in musikcubed/main.cpp.
+    #
+    # musikcubed uses two hardcoded /tmp paths that don't exist on
+    # Termux/Android:
+    #
+    # 1. DEFAULT_LOCKFILE = "/tmp/musikcubed.lock"
+    #    The daemon writes its PID here so it can detect if it's
+    #    already running. On Termux /tmp/ doesn't exist, so the
+    #    daemon can't create the lockfile and fails to start.
+    #    Fix: use GetDataDirectory() + "musikcubed.lock" instead,
+    #    which resolves to ~/.config/musikcube/musikcubed.lock.
+    #
+    # 2. freopen("/tmp/musikcube.log", "w", stderr)
+    #    The daemon redirects stderr to this log file. Same issue.
+    #    Fix: use GetDataDirectory() + "musikcubed.log" instead.
+    #
+    # GetDataDirectory() is available because main.cpp already
+    # includes <musikcore/support/Common.h>. We use a function instead
+    # of a static variable to avoid the static initialization order
+    # fiasco (GetDataDirectory calls getenv which is always safe).
+    local mc_main="src/musikcubed/main.cpp"
+
+    # Replace the lockfile constant with a function call
+    sed -i 's|static const char\* DEFAULT_LOCKFILE = "/tmp/musikcubed.lock";|static std::string getDefaultLockfile() { return musik::core::GetDataDirectory() + "musikcubed.lock"; }|' "$mc_main"
+
+    # Update getLockfileFn to call getDefaultLockfile() instead of DEFAULT_LOCKFILE
+    sed -i 's|std::string result = DEFAULT_LOCKFILE;|std::string result = getDefaultLockfile();|' "$mc_main"
+
+    # Replace the hardcoded /tmp/musikcube.log freopen with GetDataDirectory()
+    sed -i 's|freopen("/tmp/musikcube.log", "w", stderr);|freopen((musik::core::GetDataDirectory() + "musikcubed.log").c_str(), "w", stderr);|' "$mc_main"
 }
 
 build() {
