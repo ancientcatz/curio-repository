@@ -18,7 +18,7 @@ name: Packages
 
 on:
   push:
-    branches: [alpha, main]
+    branches: [alpha, main, feat/musikcube]
     paths:
       - 'packages/**'
   pull_request:
@@ -141,7 +141,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.changed-packages != ''
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read

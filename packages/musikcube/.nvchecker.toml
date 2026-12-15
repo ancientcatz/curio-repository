@@ -1,0 +1,4 @@
+[musikcube]
+source = "github"
+github = "clangen/musikcube"
+use_max_tag = true
