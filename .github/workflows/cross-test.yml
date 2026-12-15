@@ -119,3 +119,18 @@ jobs:
             "$BUILDER_IMAGE" \
             bash scripts/dev/cross-smoke-test.sh "$TARGET_ARCH"
           sudo chown -R "$(id -u):$(id -g)" "$PWD"
+
+      - name: Multi-language cross-compilation test — ${{ matrix.host_arch }} → ${{ matrix.cross_target }}
+        env:
+          TARGET_ARCH: ${{ matrix.cross_target }}
+        run: |
+          set -euxo pipefail
+          sudo chown -R 1000:1000 "$PWD"
+          echo ""
+          echo ">>> MULTI-LANG CROSS: building $TARGET_ARCH binaries on ${{ matrix.host_arch }} host"
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            "$BUILDER_IMAGE" \
+            bash scripts/dev/cross-lang-test.sh "$TARGET_ARCH"
+          sudo chown -R "$(id -u):$(id -g)" "$PWD"
