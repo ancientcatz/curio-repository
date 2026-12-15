@@ -235,11 +235,12 @@ pub fn main() !void {
 EOF
 # Zig has built-in cross-compilation via -target.
 # It bundles its own libc, so no external sysroot is needed.
-# --strip removes debug info (which contains non-deterministic file
-# paths). We also strip the .note.gnu.build-id section with
-# llvm-objcopy so the ELF build ID (a hash of build inputs that
-# changes per run) doesn't make the checksum non-deterministic.
-if zig build-exe -target "$ZIG_TARGET" --strip hello.zig 2>zig.err; then
+# After building, we strip debug info and the ELF build ID note
+# section with llvm tools so the SHA-256 is deterministic across
+# runs. (Zig's --strip flag isn't available in all versions, so
+# we use llvm-strip / llvm-objcopy which are always present.)
+if zig build-exe -target "$ZIG_TARGET" hello.zig 2>zig.err; then
+    llvm-strip --strip-all hello 2>/dev/null || true
     llvm-objcopy --remove-section .note.gnu.build-id hello 2>/dev/null || true
     SHA=$(sha256sum hello | awk '{print $1}')
     add_result "Zig" "OK" "$SHA" "$WORKDIR/hello"
