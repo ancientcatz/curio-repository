@@ -28,6 +28,11 @@ PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 
 echo "=== cross-lang-test: host=$HOST_ARCH target=$TARGET_ARCH ==="
 
+# Set SOURCE_DATE_EPOCH=0 for all toolchains that respect it (Go, Zig,
+# Rust, clang). This is the standard reproducible-builds env var that
+# replaces "current time" with a fixed timestamp (the Unix epoch).
+export SOURCE_DATE_EPOCH=0
+
 # --- Apply cross-compilation env vars (no-op for native) ---
 eval "$(bash scripts/dev/setup-cross-native.sh "$TARGET_ARCH")"
 
