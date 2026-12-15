@@ -1,7 +1,7 @@
 pkgbase = musikcube
 	pkgdesc = Terminal-based audio engine, library, player and server with PulseAudio support
 	pkgver = 3.0.5
-	pkgrel = 0
+	pkgrel = 1
 	url = https://github.com/clangen/musikcube
 	arch = aarch64
 	arch = x86_64

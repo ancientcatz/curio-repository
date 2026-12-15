@@ -21,7 +21,7 @@
 
 pkgname=musikcube
 pkgver=3.0.5
-pkgrel=0
+pkgrel=1
 pkgdesc="Terminal-based audio engine, library, player and server with PulseAudio support"
 arch=('aarch64' 'x86_64')
 url="https://github.com/clangen/musikcube"
