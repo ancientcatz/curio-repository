@@ -43,11 +43,14 @@ CRTEND="${CRTEND:-}"
 case "$TARGET_ARCH" in
     aarch64)
         RUST_TARGET="aarch64-linux-android"
+        RUST_STD_PKG="rust-std-aarch64-linux-android"
         ZIG_TARGET="aarch64-linux-android"
         GOARCH="arm64"
         ;;
     x86_64)
         RUST_TARGET="x86_64-linux-android"
+        # Termux package name uses hyphen, not underscore
+        RUST_STD_PKG="rust-std-x86-64-linux-android"
         ZIG_TARGET="x86_64-linux-android"
         GOARCH="amd64"
         ;;
@@ -89,10 +92,10 @@ done
 
 # Install cross-target Rust std lib (only needed for cross-compilation).
 if [ "$TARGET_ARCH" != "$HOST_ARCH" ]; then
-    if pacman -S --noconfirm --needed "rust-std-${RUST_TARGET}" 2>&1 | tail -5; then
-        echo "  rust-std-${RUST_TARGET} installed"
+    if pacman -S --noconfirm --needed "$RUST_STD_PKG" 2>&1 | tail -5; then
+        echo "  $RUST_STD_PKG installed"
     else
-        echo "  WARNING: rust-std-${RUST_TARGET} install failed"
+        echo "  WARNING: $RUST_STD_PKG install failed"
     fi
 fi
 
@@ -146,8 +149,16 @@ import "fmt"
 func main() { fmt.Println("Hello from Go") }
 EOF
 # Go has built-in cross-compilation via GOOS/GOARCH.
-# CGO_ENABLED=0 avoids needing a C cross-compiler/linker.
-if GOOS=android GOARCH="$GOARCH" CGO_ENABLED=0 go build -o hello_go hello.go 2>go.err; then
+# On android/amd64, Go requires cgo (external linking) — the
+# internal linker only supports android/arm64. We enable cgo and
+# point CC at the cross-compiler from setup-cross-native.sh.
+# On android/arm64, cgo also works, so we use it uniformly.
+if [ "$TARGET_ARCH" != "$HOST_ARCH" ]; then
+    GO_ENV="GOOS=android GOARCH=$GOARCH CGO_ENABLED=1 CC=$CC"
+else
+    GO_ENV="GOOS=android GOARCH=$GOARCH CGO_ENABLED=1 CC=${CC:-clang}"
+fi
+if env $GO_ENV go build -o hello_go hello.go 2>go.err; then
     SHA=$(sha256sum hello_go | awk '{print $1}')
     add_result "Go" "OK" "$SHA" "$WORKDIR/hello_go"
     echo "  OK  $SHA"
