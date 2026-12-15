@@ -1,5 +1,5 @@
 pkgbase = musikcube
-	pkgdesc = Terminal-based audio engine, library, player and server with PulseAudio support
+	pkgdesc = Terminal-based audio engine, library, player and server (PulseAudio output)
 	pkgver = 3.0.5
 	pkgrel = 2
 	url = https://github.com/clangen/musikcube
@@ -19,7 +19,6 @@ pkgbase = musikcube
 	depends = libogg
 	depends = libvorbis
 	depends = zlib
-	depends = alsa-lib
 	makedepends = clang
 	makedepends = cmake
 	makedepends = make

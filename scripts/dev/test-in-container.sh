@@ -122,52 +122,111 @@ echo "--- all tests passed ---"
 
 # 8. Package-specific verifications.
 #
-# For musikcube: verify the PulseAudio output plugin was installed
-# and links against libpulse. This confirms PulseAudio support is
-# functional at the library level (the plugin can be loaded and
-# will find the PulseAudio libraries at runtime).
+# For musikcube: verify that plugins are installed at the correct path
+# (share/musikcube/plugins/), that the PulseAudio plugin links against
+# libpulse, and that the binary is in the right place for plugin
+# discovery.
+#
+# musikcube discovers plugins relative to the executable's directory
+# (via /proc/self/exe). The binary at share/musikcube/musikcube looks
+# for share/musikcube/plugins/. If plugins are elsewhere, musikcube
+# shows "NoOutput" as the only audio driver and the library stays empty.
 if pacman -Q musikcube >/dev/null 2>&1; then
-    echo "--- musikcube: verifying PulseAudio plugin ---"
-    PLUGIN="$PREFIX/lib/musikcube/plugins/libpulseout.so"
-    if [ ! -f "$PLUGIN" ]; then
-        # Fallback: check the share/musikcube/plugins path
-        PLUGIN="$PREFIX/share/musikcube/plugins/libpulseout.so"
-    fi
-    if [ ! -f "$PLUGIN" ]; then
-        echo "ERROR: libpulseout.so not found in installed package" >&2
+    echo "--- musikcube: verifying plugin layout ---"
+    MC_DIR="$PREFIX/share/musikcube"
+
+    # The binary must be in share/musikcube/ so it can find plugins/,
+    # themes/, and locales/ relative to itself.
+    BIN="$MC_DIR/musikcube"
+    if [ ! -f "$BIN" ]; then
+        echo "ERROR: binary not found at $BIN" >&2
+        echo "  musikcube uses /proc/self/exe to find its plugin directory." >&2
+        echo "  The binary must be in share/musikcube/ alongside plugins/." >&2
         exit 1
     fi
-    echo "  plugin found: $PLUGIN"
+    echo "  binary: $BIN"
 
-    # Verify the plugin links against libpulse and libpulse-simple
-    PULSE_LINKS=$(readelf -d "$PLUGIN" 2>/dev/null | grep -i "NEEDED" | grep -iE "libpulse|pulse-simple" || true)
+    # libmusikcore.so must be in the same directory (RPATH is $ORIGIN)
+    if [ ! -f "$MC_DIR/libmusikcore.so" ]; then
+        echo "ERROR: libmusikcore.so not found at $MC_DIR/" >&2
+        echo "  The binary's RPATH is \$ORIGIN — it needs libmusikcore.so" >&2
+        echo "  in the same directory." >&2
+        exit 1
+    fi
+    echo "  libmusikcore.so: found"
+
+    # Plugins must be in share/musikcube/plugins/
+    PLUGIN_DIR="$MC_DIR/plugins"
+    if [ ! -d "$PLUGIN_DIR" ]; then
+        echo "ERROR: plugin directory not found at $PLUGIN_DIR" >&2
+        exit 1
+    fi
+
+    PLUGIN_COUNT=$(find "$PLUGIN_DIR" -name "*.so" -type f | wc -l)
+    echo "  plugins installed: $PLUGIN_COUNT"
+    find "$PLUGIN_DIR" -name "*.so" -type f -printf "    %f\n" | sort
+
+    if [ "$PLUGIN_COUNT" -eq 0 ]; then
+        echo "ERROR: no plugins found — musikcube will show NoOutput only" >&2
+        exit 1
+    fi
+
+    # Verify the PulseAudio plugin exists and links against libpulse
+    PULSE_PLUGIN="$PLUGIN_DIR/libpulseout.so"
+    if [ ! -f "$PULSE_PLUGIN" ]; then
+        echo "ERROR: libpulseout.so not found — PulseAudio output unavailable" >&2
+        exit 1
+    fi
+    echo "  libpulseout.so: found"
+
+    PULSE_LINKS=$(readelf -d "$PULSE_PLUGIN" 2>/dev/null | grep -i "NEEDED" | grep -iE "libpulse|pulse-simple" || true)
     if [ -z "$PULSE_LINKS" ]; then
         echo "ERROR: libpulseout.so does not link against any PulseAudio library" >&2
-        echo "  dynamic dependencies:" >&2
-        readelf -d "$PLUGIN" 2>/dev/null | grep "NEEDED" >&2 || true
+        readelf -d "$PULSE_PLUGIN" 2>/dev/null | grep "NEEDED" >&2 || true
         exit 1
     fi
     echo "  PulseAudio library links:"
     echo "$PULSE_LINKS" | while read -r line; do echo "    $line"; done
 
-    # Verify the linked libraries exist on the system
-    for lib in libpulse.so libpulse-simple.so; do
-        if ! find "$PREFIX/lib" -name "$lib*" -type f 2>/dev/null | grep -q .; then
-            echo "WARNING: $lib not found in $PREFIX/lib — plugin may fail at runtime" >&2
-        else
-            echo "  $lib: found"
+    # Verify the null output plugin exists (basic sanity)
+    if [ ! -f "$PLUGIN_DIR/libnullout.so" ]; then
+        echo "WARNING: libnullout.so not found — null output unavailable" >&2
+    else
+        echo "  libnullout.so: found"
+    fi
+
+    # Verify no ALSA/PipeWire/PortAudio/sndio plugins were built
+    for unwanted in libalsaout.so libpipewireout.so libportaudioout.so libsndioout.so; do
+        if [ -f "$PLUGIN_DIR/$unwanted" ]; then
+            echo "WARNING: $unwanted was built but should have been disabled" >&2
         fi
     done
 
-    # Verify the main binary exists and links against libmusikcore
-    BIN="$PREFIX/share/musikcube/musikcube.bin"
-    if [ -f "$BIN" ]; then
-        echo "  binary found: $BIN"
-        file "$BIN" || true
+    # Verify themes and locales are in the right place
+    if [ -d "$MC_DIR/themes" ]; then
+        echo "  themes: $(find "$MC_DIR/themes" -name "*.json" | wc -l) files"
     else
-        echo "WARNING: musikcube.bin not found — checking alternative path" >&2
-        find "$PREFIX" -name "musikcube*" -type f 2>/dev/null | head -5 || true
+        echo "ERROR: themes directory not found at $MC_DIR/themes/" >&2
+        exit 1
+    fi
+    if [ -d "$MC_DIR/locales" ]; then
+        echo "  locales: $(find "$MC_DIR/locales" -name "*.json" | wc -l) files"
+    else
+        echo "ERROR: locales directory not found at $MC_DIR/locales/" >&2
+        exit 1
     fi
 
-    echo "--- musikcube: PulseAudio plugin verified ---"
+    # Verify the wrapper script exists and is a script (not raw binary)
+    WRAPPER="$PREFIX/bin/musikcube"
+    if [ -f "$WRAPPER" ]; then
+        echo "  wrapper: $WRAPPER"
+        if head -1 "$WRAPPER" | grep -q "^#!"; then
+            echo "  wrapper is a script: OK"
+        else
+            echo "ERROR: $WRAPPER is not a script — should be a wrapper" >&2
+            exit 1
+        fi
+    fi
+
+    echo "--- musikcube: plugin layout verified ---"
 fi

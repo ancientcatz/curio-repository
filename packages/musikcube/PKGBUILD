@@ -5,31 +5,41 @@
 #
 # A C++17 CMake project with many dependencies: ffmpeg, PulseAudio,
 # ncurses, libmicrohttpd, taglib, libopenmpt, libcurl, openssl, etc.
-# Build time is ~1 hour due to the large codebase.
+#
+# Output backends:
+#   Only PulseAudio (pulseout) and Null (nullout) are built. All other
+#   output backends (ALSA, PipeWire, PortAudio, sndio, CoreAudio) are
+#   disabled in the top-level CMakeLists.txt during prepare().
 #
 # Termux-specific notes:
 #   - -DNO_NCURSESW: Termux ships ncurses (not ncursesw)
-#   - libmusikcore.so is installed to $PREFIX/lib/ (not share/musikcube/)
-#     so the dynamic linker finds it without RPATH hacks
-#   - Plugins installed to $PREFIX/lib/musikcube/plugins/
-#   - Wrapper scripts in $PREFIX/bin/ set LD_LIBRARY_PATH for the
-#     plugin directory and themes/locales paths
-#   - The post-build.sh script is skipped (we handle stripping and
-#     rpath in the package() function)
-#   - asio submodule is downloaded separately (GitHub tarballs don't
-#     include submodule content)
+#   - Default CMake install layout is kept unchanged. musikcube finds
+#     plugins, themes, and locales relative to the executable via
+#     /proc/self/exe (GetApplicationDirectory() in Common.cpp). The
+#     binary at share/musikcube/musikcube discovers:
+#       share/musikcube/plugins/   (output, decoder, metadata plugins)
+#       share/musikcube/themes/    (color themes)
+#       share/musikcube/locales/   (i18n strings)
+#       share/musikcube/libmusikcore.so  (via RPATH $ORIGIN)
+#   - bin/musikcube is replaced with a wrapper script that sets
+#     LD_LIBRARY_PATH so plugins (which link against libmusikcore.so)
+#     can find it at runtime.
+#   - Shebangs in build scripts patched from #!/bin/sh to
+#     #!$PREFIX/bin/sh (Termux has no /bin/sh).
+#   - asio submodule downloaded separately (GitHub tarballs don't
+#     include submodule content).
 
 pkgname=musikcube
 pkgver=3.0.5
 pkgrel=2
-pkgdesc="Terminal-based audio engine, library, player and server with PulseAudio support"
+pkgdesc="Terminal-based audio engine, library, player and server (PulseAudio output)"
 arch=('aarch64' 'x86_64')
 url="https://github.com/clangen/musikcube"
 license=('BSD-3-Clause')
 groups=()
 
 # Runtime dependencies.
-# pulseaudio: audio output backend (the key requirement)
+# pulseaudio: the only audio output backend we build
 # ffmpeg: decoder plugin for many audio formats
 # ncurses: terminal UI
 # libmicrohttpd: HTTP streaming server
@@ -41,12 +51,16 @@ groups=()
 # libev: event loop for the HTTP server
 # libogg, libvorbis: Ogg/Vorbis support via ffmpeg
 # zlib: compression
-# alsa-lib: ALSA output plugin (alternative to PulseAudio)
 depends=('pulseaudio' 'ffmpeg' 'ncurses' 'libmicrohttpd' 'libcurl'
          'openssl' 'taglib' 'libopenmpt' 'lame' 'libev'
-         'libogg' 'libvorbis' 'zlib' 'alsa-lib')
+         'libogg' 'libvorbis' 'zlib')
 
 # Build dependencies.
+# clang: C/C++ compiler
+# cmake: build system
+# make:  build tool
+# pkg-config: dependency detection
+# patchelf: used by musikcube's patch-rpath.sh post-build script
 makedepends=('clang' 'cmake' 'make' 'pkg-config' 'patchelf')
 
 conflicts=()
@@ -64,9 +78,6 @@ sha256sums=(
     '5def09efbd4be199dd6ddca53a2c99b9eef696f6b430910d896594b04ff59108'
 )
 noextract=()
-
-# The build takes ~1 hour. makepkg's default timeout is fine since
-# the CI workflow has a 60-minute timeout per job.
 
 prepare() {
     cd "$srcdir/musikcube-$pkgver"
@@ -86,13 +97,24 @@ prepare() {
     rm -rf src/3rdparty/bin
     mkdir -p src/3rdparty/bin
 
+    # Disable all output backends except pulseout and nullout.
+    # Comment out the add_plugin lines for alsaout, pipewireout,
+    # portaudioout, sndioout, and coreaudioout in the top-level
+    # CMakeLists.txt. This avoids building them and needing their
+    # build dependencies (alsa-lib, pipewire, portaudio, sndio).
+    #
+    # We keep:
+    #   nullout  — silent output, useful for headless/testing
+    #   pulseout — the required PulseAudio output backend
+    sed -i '/add_plugin("src\/plugins\/alsaout"/d' CMakeLists.txt
+    sed -i '/add_plugin("src\/plugins\/coreaudioout"/d' CMakeLists.txt
+    sed -i '/add_plugin("src\/plugins\/pipewireout"/d' CMakeLists.txt
+    sed -i '/add_plugin("src\/plugins\/portaudioout"/d' CMakeLists.txt
+    sed -i '/add_plugin("src\/plugins\/sndioout"/d' CMakeLists.txt
+
     # Patch shebangs in build scripts: Termux has no /bin/sh.
     # The post-build.sh, strip-nix.sh, and patch-rpath.sh scripts all
-    # use #!/bin/sh which doesn't exist on Android/Termux. Without
-    # this patch, the CMake post-build step fails with:
-    #   make[2]: script/post-build.sh: No such file or directory
-    # (Linux reports "No such file or directory" when the shebang
-    # interpreter is missing, even though the script file exists.)
+    # use #!/bin/sh which doesn't exist on Android/Termux.
     local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
     for script in script/post-build.sh script/strip-nix.sh \
                   script/patch-rpath.sh; do
@@ -111,18 +133,10 @@ build() {
     # CMake configuration.
     #
     # -DNO_NCURSESW=ON: Termux ships ncurses (not ncursesw).
-    #   The ConfigureCurses.cmake module checks for /etc/arch-release
-    #   and other distro markers to decide whether to use ncursesw.
-    #   Termux doesn't match any of those, so we force it here.
-    #
     # -DCMAKE_INSTALL_PREFIX=$prefix: install to Termux's PREFIX.
-    #
     # -DCMAKE_BUILD_TYPE=Release: optimized build, no debug symbols.
-    #
-    # -DCMAKE_POSITION_INDEPENDENT_CODE=ON: needed for shared libs
-    #   on Android (PIC is required for all shared objects).
-    #
-    # We use "Unix Makefiles" generator (not Ninja) for reliability.
+    # -DCMAKE_POSITION_INDEPENDENT_CODE=ON: required for shared libs
+    #   on Android.
     cmake -G "Unix Makefiles" . \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX="$prefix" \
@@ -132,7 +146,6 @@ build() {
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
         -DCMAKE_CXX_FLAGS="-Wno-unused-command-line-argument"
 
-    # Build with all available cores. The build takes ~1 hour.
     make -j"$(nproc)"
 }
 
@@ -142,95 +155,51 @@ package() {
     local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
 
     # Stage the install into pkgdir.
+    # The default CMake install layout is:
+    #   bin/musikcube                    (compiled binary — we replace this)
+    #   bin/musikcubed                   (compiled binary — we replace this)
+    #   share/musikcube/musikcube        (compiled binary — kept as-is)
+    #   share/musikcube/musikcubed       (compiled binary — kept as-is)
+    #   share/musikcube/libmusikcore.so  (shared library)
+    #   share/musikcube/plugins/*.so     (output, decoder, metadata plugins)
+    #   share/musikcube/themes/*.json    (color themes)
+    #   share/musikcube/locales/*.json   (i18n strings)
+    #
+    # musikcube finds plugins/themes/locales relative to the running
+    # binary's directory (via /proc/self/exe). The binary at
+    # share/musikcube/musikcube correctly finds share/musikcube/plugins/,
+    # share/musikcube/themes/, and share/musikcube/locales/.
+    # It also finds libmusikcore.so via RPATH $ORIGIN (same directory).
+    #
+    # We do NOT rearrange any files. The only change is replacing
+    # bin/musikcube and bin/musikcubed with wrapper scripts that set
+    # LD_LIBRARY_PATH (so plugins can find libmusikcore.so) and exec
+    # the actual binary in share/musikcube/.
     make DESTDIR="$pkgdir" install
-
-    # --- Rearrange files for Termux ---
-    #
-    # musikcube's default install layout puts:
-    #   bin/musikcube           (compiled binary)
-    #   bin/musikcubed          (compiled daemon)
-    #   share/musikcube/libmusikcore.so
-    #   share/musikcube/plugins/*.so
-    #   share/musikcube/themes/*.json
-    #   share/musikcube/locales/*.json
-    #   share/musikcube/musikcube  (shell script wrapper)
-    #   share/musikcube/musikcubed (shell script wrapper)
-    #
-    # On Termux, the dynamic linker searches $PREFIX/lib/ for shared
-    # libraries. We move libmusikcore.so there so the binary finds it
-    # without needing RPATH patches. Plugins go to $PREFIX/lib/musikcube/
-    # and we set LD_LIBRARY_PATH via wrapper scripts.
 
     local mcdir="$pkgdir$prefix/share/musikcube"
 
-    # Move libmusikcore.so to $PREFIX/lib/
-    if [ -f "$mcdir/libmusikcore.so" ]; then
-        install -Dm755 "$mcdir/libmusikcore.so" \
-            "$pkgdir$prefix/lib/libmusikcore.so"
-        rm -f "$mcdir/libmusikcore.so"
-    fi
-
-    # Move plugins to $PREFIX/lib/musikcube/plugins/
-    if [ -d "$mcdir/plugins" ]; then
-        mkdir -p "$pkgdir$prefix/lib/musikcube/plugins"
-        cp -a "$mcdir/plugins/"*.so \
-              "$pkgdir$prefix/lib/musikcube/plugins/" 2>/dev/null || true
-        rm -rf "$mcdir/plugins"
-    fi
-
-    # The compiled binaries are already in $PREFIX/bin/ from make install.
-    # Replace them with wrapper scripts that set LD_LIBRARY_PATH and
-    # MUSIKCUBE_RESOURCES_PATH so the binary finds plugins and themes.
-
-    local libdir="$prefix/lib/musikcube/plugins"
-
-    # Wrapper for musikcube (the TUI player)
+    # Replace bin/musikcube with a wrapper script.
+    # The wrapper sets LD_LIBRARY_PATH to include share/musikcube/
+    # (where libmusikcore.so lives) so plugins loaded at runtime can
+    # find it. Plugins link against libmusikcore.so but their RPATH
+    # ($ORIGIN:$ORIGIN/../lib) doesn't resolve to the right directory.
     cat > "$pkgdir$prefix/bin/musikcube" <<EOF
 #!/data/data/com.termux/files/usr/bin/sh
-export LD_LIBRARY_PATH="$prefix/lib:$prefix/lib/musikcube/plugins:\${LD_LIBRARY_PATH:-}"
-export MUSIKCUBE_RESOURCES_PATH="$prefix/share/musikcube"
-exec "$prefix/share/musikcube/musikcube.bin" "\$@"
+export LD_LIBRARY_PATH="$prefix/share/musikcube:\${LD_LIBRARY_PATH:-}"
+exec "$prefix/share/musikcube/musikcube" "\$@"
 EOF
     chmod 755 "$pkgdir$prefix/bin/musikcube"
 
-    # Move the actual compiled binary to share/musikcube/musikcube.bin
-    # (the make install put it in bin/musikcube, which we just replaced)
-    # We need to get it from the build directory.
-    local actual_bin="$srcdir/musikcube-$pkgver/bin/musikcube"
-    if [ -f "$actual_bin" ]; then
-        install -Dm755 "$actual_bin" "$mcdir/musikcube.bin"
-    fi
-
-    # Wrapper for musikcubed (the daemon)
+    # Replace bin/musikcubed with a wrapper script.
     cat > "$pkgdir$prefix/bin/musikcubed" <<EOF
 #!/data/data/com.termux/files/usr/bin/sh
-export LD_LIBRARY_PATH="$prefix/lib:$prefix/lib/musikcube/plugins:\${LD_LIBRARY_PATH:-}"
-export MUSIKCUBE_RESOURCES_PATH="$prefix/share/musikcube"
-exec "$prefix/share/musikcube/musikcubed.bin" "\$@"
+export LD_LIBRARY_PATH="$prefix/share/musikcube:\${LD_LIBRARY_PATH:-}"
+exec "$prefix/share/musikcube/musikcubed" "\$@"
 EOF
     chmod 755 "$pkgdir$prefix/bin/musikcubed"
-
-    local actual_daemon="$srcdir/musikcube-$pkgver/bin/musikcubed"
-    if [ -f "$actual_daemon" ]; then
-        install -Dm755 "$actual_daemon" "$mcdir/musikcubed.bin"
-    fi
-
-    # Remove the old shell script wrappers from share/musikcube/
-    # (they were for the default layout, we replaced them with our own)
-    rm -f "$mcdir/musikcube" "$mcdir/musikcubed"
-
-    # Strip binaries (the post-build.sh script normally does this)
-    for f in "$mcdir/musikcube.bin" "$mcdir/musikcubed.bin" \
-             "$pkgdir$prefix/lib/libmusikcore.so" \
-             "$pkgdir$prefix/lib/musikcube/plugins/"*.so; do
-        [ -f "$f" ] && strip "$f" 2>/dev/null || true
-    done
 
     # Install the BSD-3-Clause license
     install -Dm644 LICENSE.txt \
         "$pkgdir$prefix/share/licenses/$pkgname/LICENSE.txt"
-
-    # Install desktop file and icons (if present from make install)
-    # These are harmless even on Termux (no desktop environment uses them,
-    # but they don't hurt)
 }
