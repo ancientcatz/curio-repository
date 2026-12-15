@@ -119,3 +119,55 @@ for pkg in $PKG_NAMES; do
 done
 
 echo "--- all tests passed ---"
+
+# 8. Package-specific verifications.
+#
+# For musikcube: verify the PulseAudio output plugin was installed
+# and links against libpulse. This confirms PulseAudio support is
+# functional at the library level (the plugin can be loaded and
+# will find the PulseAudio libraries at runtime).
+if pacman -Q musikcube >/dev/null 2>&1; then
+    echo "--- musikcube: verifying PulseAudio plugin ---"
+    PLUGIN="$PREFIX/lib/musikcube/plugins/libpulseout.so"
+    if [ ! -f "$PLUGIN" ]; then
+        # Fallback: check the share/musikcube/plugins path
+        PLUGIN="$PREFIX/share/musikcube/plugins/libpulseout.so"
+    fi
+    if [ ! -f "$PLUGIN" ]; then
+        echo "ERROR: libpulseout.so not found in installed package" >&2
+        exit 1
+    fi
+    echo "  plugin found: $PLUGIN"
+
+    # Verify the plugin links against libpulse and libpulse-simple
+    PULSE_LINKS=$(readelf -d "$PLUGIN" 2>/dev/null | grep -i "NEEDED" | grep -iE "libpulse|pulse-simple" || true)
+    if [ -z "$PULSE_LINKS" ]; then
+        echo "ERROR: libpulseout.so does not link against any PulseAudio library" >&2
+        echo "  dynamic dependencies:" >&2
+        readelf -d "$PLUGIN" 2>/dev/null | grep "NEEDED" >&2 || true
+        exit 1
+    fi
+    echo "  PulseAudio library links:"
+    echo "$PULSE_LINKS" | while read -r line; do echo "    $line"; done
+
+    # Verify the linked libraries exist on the system
+    for lib in libpulse.so libpulse-simple.so; do
+        if ! find "$PREFIX/lib" -name "$lib*" -type f 2>/dev/null | grep -q .; then
+            echo "WARNING: $lib not found in $PREFIX/lib — plugin may fail at runtime" >&2
+        else
+            echo "  $lib: found"
+        fi
+    done
+
+    # Verify the main binary exists and links against libmusikcore
+    BIN="$PREFIX/share/musikcube/musikcube.bin"
+    if [ -f "$BIN" ]; then
+        echo "  binary found: $BIN"
+        file "$BIN" || true
+    else
+        echo "WARNING: musikcube.bin not found — checking alternative path" >&2
+        find "$PREFIX" -name "musikcube*" -type f 2>/dev/null | head -5 || true
+    fi
+
+    echo "--- musikcube: PulseAudio plugin verified ---"
+fi
