@@ -85,6 +85,22 @@ prepare() {
     # CMake doesn't try to access it.
     rm -rf src/3rdparty/bin
     mkdir -p src/3rdparty/bin
+
+    # Patch shebangs in build scripts: Termux has no /bin/sh.
+    # The post-build.sh, strip-nix.sh, and patch-rpath.sh scripts all
+    # use #!/bin/sh which doesn't exist on Android/Termux. Without
+    # this patch, the CMake post-build step fails with:
+    #   make[2]: script/post-build.sh: No such file or directory
+    # (Linux reports "No such file or directory" when the shebang
+    # interpreter is missing, even though the script file exists.)
+    local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+    for script in script/post-build.sh script/strip-nix.sh \
+                  script/patch-rpath.sh; do
+        if [ -f "$script" ]; then
+            sed -i "1s|#!/bin/sh|#!$prefix/bin/sh|" "$script"
+            chmod +x "$script"
+        fi
+    done
 }
 
 build() {
