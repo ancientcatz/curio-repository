@@ -78,7 +78,8 @@ echo ">>> Installing language compilers (go, zig, rust)..."
 pacman -Sy --noconfirm 2>&1 | tail -3 || true
 
 # Install each compiler separately so one failure doesn't block others.
-for pkg in go zig rust; do
+# Note: the Go package in Termux pacman is named "golang", not "go".
+for pkg in golang zig rust; do
     if pacman -S --noconfirm --needed "$pkg" 2>&1 | tail -5; then
         echo "  $pkg installed"
     else

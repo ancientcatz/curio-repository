@@ -125,15 +125,20 @@ RUN HOST_ARCH=$(uname -m) && \
     CRT_FILE=/data/data/com.termux/files/usr/tmp/cross-crt.pkg.tar.xz && \
     curl -fsSL "$REPO_URL/$CRT_PKG" -o "$CRT_FILE" && \
     echo "Downloaded $(stat -c%s "$CRT_FILE") bytes" && \
-    tar xf "$CRT_FILE" -C "/" --strip-components 0 && \
+    \
+    # Extract ONLY the builtins .a file, not the whole package.
+    # The full package includes pacman hooks (update-libcompiler-rt.hook)
+    # and other files that are stored with radio:radio 600 permissions.
+    # Extracting them causes "Permission denied" errors when pacman
+    # later tries to run hooks during other package installs.
+    BUILTINS_MEMBER="data/data/com.termux/files/usr/lib/clang/${CLANG_MAJOR}/lib/linux/libclang_rt.builtins-${TARGET_ARCH}-android.a" && \
+    tar xf "$CRT_FILE" -C "/" "$BUILTINS_MEMBER" && \
     rm -f "$CRT_FILE" && \
     \
-    # The package archives preserve Termux's ownership (radio:radio)
-    # and restrictive modes (-rw-------). The container runs as
-    # 1000:1000, so without fixing permissions the linker can't
-    # read the extracted .a files. Make everything world-readable.
-    chown -R 1000:1000 /data/data/com.termux/files/usr/lib/clang/$CLANG_MAJOR && \
-    chmod -R a+rX /data/data/com.termux/files/usr/lib/clang/$CLANG_MAJOR && \
+    # Fix ownership and permissions on the extracted builtins file.
+    # The archive stores it as radio:radio mode 600.
+    chown 1000:1000 "/data/data/com.termux/files/usr/lib/clang/${CLANG_MAJOR}/lib/linux/libclang_rt.builtins-${TARGET_ARCH}-android.a" && \
+    chmod a+r "/data/data/com.termux/files/usr/lib/clang/${CLANG_MAJOR}/lib/linux/libclang_rt.builtins-${TARGET_ARCH}-android.a" && \
     \
     # The Termux libcompiler-rt package uses the "linux" layout:
     #   clang/<ver>/lib/linux/libclang_rt.builtins-<arch>-android.a
