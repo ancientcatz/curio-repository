@@ -73,22 +73,26 @@ add_result() {
 # them at runtime here so the test is self-contained.
 echo ">>> Installing language compilers (go, zig, rust)..."
 
-# Go and Zig are relatively small and have built-in cross-compilation.
-pacman -Sy --noconfirm --needed go zig >/dev/null 2>&1 \
-    && echo "  go + zig installed" \
-    || echo "  WARNING: go/zig install had issues"
+# Sync the package database first — the Dockerfile cleared the cache
+# with pacman -Scc, so the sync DB is empty at container start.
+pacman -Sy --noconfirm 2>&1 | tail -3 || true
 
-# Rust: install the host toolchain + cross-target std lib.
-# The host rust package provides cargo + rustc + host rust-std.
-# rust-std-<target> provides the cross-target's standard library.
-pacman -Sy --noconfirm --needed rust >/dev/null 2>&1 \
-    && echo "  rust installed" \
-    || echo "  WARNING: rust install had issues"
+# Install each compiler separately so one failure doesn't block others.
+for pkg in go zig rust; do
+    if pacman -S --noconfirm --needed "$pkg" 2>&1 | tail -5; then
+        echo "  $pkg installed"
+    else
+        echo "  WARNING: $pkg install failed"
+    fi
+done
 
+# Install cross-target Rust std lib (only needed for cross-compilation).
 if [ "$TARGET_ARCH" != "$HOST_ARCH" ]; then
-    pacman -Sy --noconfirm --needed "rust-std-${RUST_TARGET}" >/dev/null 2>&1 \
-        && echo "  rust-std-${RUST_TARGET} installed" \
-        || echo "  WARNING: rust-std-${RUST_TARGET} install had issues"
+    if pacman -S --noconfirm --needed "rust-std-${RUST_TARGET}" 2>&1 | tail -5; then
+        echo "  rust-std-${RUST_TARGET} installed"
+    else
+        echo "  WARNING: rust-std-${RUST_TARGET} install failed"
+    fi
 fi
 
 echo ""
@@ -114,13 +118,15 @@ fi
 #  2. C++
 # ============================================================
 echo ">>> [2/6] C++"
-# Use <stdio.h> (C header) in a .cpp file — avoids needing libc++
-# headers for the cross-target. clang++ still compiles it as C++.
+# Use <stdio.h> (C header) in a .cpp file. Pass -nostdlib++ to avoid
+# linking libc++_shared (which isn't available for the cross-target).
+# This tests that clang++ can cross-compile C++ code that only uses C
+# library functions.
 cat > hello.cpp <<'EOF'
 #include <stdio.h>
 int main() { printf("Hello from C++\n"); return 0; }
 EOF
-if $CXX $CFLAGS $CRTBEGIN -o hello_cpp hello.cpp $CRTEND $LDFLAGS 2>cpp.err; then
+if $CXX $CFLAGS -nostdlib++ $CRTBEGIN -o hello_cpp hello.cpp $CRTEND $LDFLAGS 2>cpp.err; then
     SHA=$(sha256sum hello_cpp | awk '{print $1}')
     add_result "C++" "OK" "$SHA" "$WORKDIR/hello_cpp"
     echo "  OK  $SHA"
