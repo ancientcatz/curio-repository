@@ -1,7 +1,7 @@
 pkgbase = git-xet
 	pkgdesc = Git LFS compatible command-line tool for Xet storage (Hugging Face)
 	pkgver = 0.2.1
-	pkgrel = 3
+	pkgrel = 4
 	url = https://github.com/huggingface/xet-core
 	arch = aarch64
 	arch = x86_64
