@@ -23,6 +23,9 @@
 # without needing arch-specific system libraries. (Homebrew links
 # the system libgit2/openssl instead and needs a Cargo.lock patch
 # for openssl; the vendored build sidesteps that entirely.)
+#
+# The vendored OpenSSL is refreshed at build time to the newest
+# 3.5-LTS release shipped by the openssl-src crate (see build()).
 
 pkgname=git-xet
 pkgver=0.2.1
@@ -56,6 +59,31 @@ noextract=()
 
 build() {
     cd "$srcdir/xet-core-git-xet-v${pkgver}"
+
+    # Refresh the vendored OpenSSL before building.
+    #
+    # xet-core's Cargo.lock pins openssl-src 300.5.0+3.5.0, which
+    # vendors OpenSSL 3.5.0 (April 2025). Bump it to the newest
+    # 3.5-LTS release the openssl-src crate ships: 300.5.5+3.5.5
+    # vendors OpenSSL 3.5.5. Semver-compatible with openssl-sys
+    # 0.9.108 (requires ^300.2.0), so only the openssl-src lock
+    # entry moves and no other crate changes.
+    #
+    # Do NOT jump to newer openssl-src lines without extra work:
+    #   300.6.x vendors OpenSSL 3.6 (upstream EOL branch)
+    #   400.x   vendors OpenSSL 4.x — exceeds openssl-sys's ^300.2.0
+    #           range, so it needs a lockfile-wide cargo update of
+    #           openssl-sys/openssl too, plus a full CI build.
+    # The guard below only bumps when the lock entry is older than
+    # the pin, so a future pkgver bump that ships a newer lock is
+    # never silently downgraded.
+    local pinned_openssl_src="300.5.5+3.5.5"
+    local locked_openssl_src
+    locked_openssl_src=$(awk -F'"' '/name = "openssl-src"/{getline; print $2; exit}' Cargo.lock)
+    if [ "$(printf '%s\n%s\n' "$pinned_openssl_src" "$locked_openssl_src" | sort -V | head -1)" != "$pinned_openssl_src" ]; then
+        echo "bumping vendored OpenSSL: openssl-src $locked_openssl_src -> $pinned_openssl_src"
+        cargo update -p openssl-src --precise "$pinned_openssl_src"
+    fi
 
     # Build the git-xet binary with vendored libgit2 and vendored
     # OpenSSL. This avoids needing system libgit2/openssl packages
