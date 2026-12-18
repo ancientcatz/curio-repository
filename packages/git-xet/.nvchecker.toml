@@ -1,4 +1,10 @@
+# git-xet is versioned independently of the xet-core workspace tags
+# (which track the hf-xet library, e.g. v1.8.2). The `git-xet -V`
+# output comes from the git_xet crate's own `version` field in
+# git_xet/Cargo.toml. Track THAT version, not the repo tags.
+#
+# When this reports a new version, update pkgver AND _xet_tag (the
+# latest release tag containing that crate version) in the PKGBUILD.
 [git-xet]
-source = "github"
-github = "huggingface/xet-core"
-use_max_tag = true
+source = "cmd"
+cmd = "curl -fsSL https://raw.githubusercontent.com/huggingface/xet-core/main/git_xet/Cargo.toml | sed -n 's/^version = \"\\(.*\\)\"/\\1/p' | head -1"
