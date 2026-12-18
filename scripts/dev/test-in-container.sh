@@ -18,7 +18,14 @@ CONF="$PREFIX/etc/pacman.conf"
 
 # repo-add uses bsdtar to read package archives. Install bsdtar and
 # xz-utils (which provides liblzma).
-pacman -Syu --noconfirm --overwrite "*" bsdtar xz-utils
+#
+# NOTE: deliberately NOT a full `pacman -Syu`. The builder image's
+# installed package set drifts out of sync with the live Termux repo
+# (upstream ships newer packages that depend on each other), which
+# makes a full upgrade unresolvable ("cannot resolve openssl>=1:4.1.1").
+# Syncing the DB and installing just these two tools with --needed is
+# enough for repo-add and never trips on unrelated upgrades.
+pacman -Sy --noconfirm --needed bsdtar xz-utils
 
 # Import the repo public key into the pacman keyring if available.
 # SigLevel is always Optional during testing — packages are unsigned
