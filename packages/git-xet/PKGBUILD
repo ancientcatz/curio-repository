@@ -7,38 +7,26 @@
 # git_xet crate. The binary is the git remote helper that provides
 # Xet-backed deduplicated storage for Git repositories.
 #
-# VERSIONING NOTE — xet-core has TWO independent version numbers:
+# TAGGING NOTE — xet-core has TWO tag families:
 #
-#   - The workspace / hf-xet library version (e.g. 1.8.2). GitHub
-#     tags and releases track THIS version (v1.8.2), and the release
-#     assets are hf_xet Python wheels.
-#   - The git_xet crate version (e.g. 0.2.1). This is what the
-#     `git-xet -V` command reports. It changes rarely and
-#     independently of the library version.
+#   - v<lib>        (e.g. v1.8.2)    tracks the hf-xet LIBRARY version
+#   - git-xet-v<ver> (e.g. git-xet-v0.2.1) tracks the git-xet BINARY
 #
-# The package version (pkgver) tracks the git_xet crate version so
-# it matches what `git-xet -V` prints. The source tarball is pinned
-# to the GitHub tag that ships that crate version (v1.8.2 is the
-# latest release containing git_xet 0.2.1).
-#
-# When bumping: check https://github.com/huggingface/xet-core/tags
-# for the latest release tag, then read the `version` field in
-# git_xet/Cargo.toml at that tag. Update both pkgver and _xet_tag.
-# The build() version check below fails loudly if they disagree.
+# The binary's `git-xet -V` output follows the git-xet tags. Build from
+# the git-xet-v* tag matching pkgver — do NOT grab the latest v* tag,
+# it may carry a different (or unreleased) git_xet crate version.
+# This mirrors the Homebrew formula's approach
+# (homebrew-core/Formula/g/git-xet.rb).
 #
 # Built with vendored libgit2 and vendored OpenSSL so the build is
 # self-contained and works for both native and cross-compilation
-# without needing arch-specific system libraries.
-#
-# Runtime deps: git (for the git remote helper protocol) and git-lfs
-# (git-xet is LFS-compatible and integrates with LFS workflows).
-
-# The xet-core release tag we build from (ships git_xet 0.2.1).
-_xet_tag="v1.8.2"
+# without needing arch-specific system libraries. (Homebrew links
+# the system libgit2/openssl instead and needs a Cargo.lock patch
+# for openssl; the vendored build sidesteps that entirely.)
 
 pkgname=git-xet
 pkgver=0.2.1
-pkgrel=2
+pkgrel=3
 pkgdesc="Git LFS compatible command-line tool for Xet storage (Hugging Face)"
 arch=('aarch64' 'x86_64')
 url="https://github.com/huggingface/xet-core"
@@ -61,14 +49,13 @@ conflicts=()
 replaces=()
 provides=()
 
-# Source is pinned to the release tag (NOT v$pkgver — the tags track
-# the hf-xet library version, not the git-xet binary version).
-source=("https://github.com/huggingface/xet-core/archive/refs/tags/${_xet_tag}.tar.gz")
-sha256sums=('5d1218d730f0b09007eb8472a81cb392cb587cab5b4a8abb93e7fb71c05bfe35')
+# The git-xet-v* tag is the canonical source for this binary version.
+source=("https://github.com/huggingface/xet-core/archive/refs/tags/git-xet-v${pkgver}.tar.gz")
+sha256sums=('df2a90a8266918bf2aba35e22276c745d11bd9c39850410f78ebbf2b50d0c87c')
 noextract=()
 
 build() {
-    cd "$srcdir/xet-core-${_xet_tag#v}"
+    cd "$srcdir/xet-core-git-xet-v${pkgver}"
 
     # Build the git-xet binary with vendored libgit2 and vendored
     # OpenSSL. This avoids needing system libgit2/openssl packages
@@ -95,7 +82,7 @@ build() {
         fi
         if [ "$reported" != "$pkgver" ]; then
             echo "ERROR: version mismatch: git-xet reports $reported but PKGBUILD says $pkgver" >&2
-            echo "       Bump pkgver to $reported (and check if _xet_tag needs updating)" >&2
+            echo "       Check that the git-xet-v${pkgver} tag really ships git_xet ${pkgver}" >&2
             return 1
         fi
         echo "git-xet version verified: $reported matches pkgver"
@@ -103,7 +90,7 @@ build() {
 }
 
 package() {
-    cd "$srcdir/xet-core-${_xet_tag#v}"
+    cd "$srcdir/xet-core-git-xet-v${pkgver}"
 
     local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
 

@@ -1,10 +1,13 @@
-# git-xet is versioned independently of the xet-core workspace tags
-# (which track the hf-xet library, e.g. v1.8.2). The `git-xet -V`
-# output comes from the git_xet crate's own `version` field in
-# git_xet/Cargo.toml. Track THAT version, not the repo tags.
-#
-# When this reports a new version, update pkgver AND _xet_tag (the
-# latest release tag containing that crate version) in the PKGBUILD.
+# git-xet is versioned via dedicated git-xet-v<version> tags, separate
+# from the hf-xet library tags (v1.8.2, etc.). Only track the git-xet
+# tags; strip the "git-xet-v" prefix so the version compares correctly.
+# Without include_regex, use_max_tag would wrongly pick a v* library
+# tag (e.g. 1.8.2 > 0.2.1 numerically).
+# Mirrors Homebrew's livecheck regex.
 [git-xet]
-source = "cmd"
-cmd = "curl -fsSL https://raw.githubusercontent.com/huggingface/xet-core/main/git_xet/Cargo.toml | sed -n 's/^version = \"\\(.*\\)\"/\\1/p' | head -1"
+source = "github"
+github = "huggingface/xet-core"
+use_max_tag = true
+include_regex = "^git-xet-v\\d+(\\.\\d+)+$"
+from_pattern = "^git-xet-v"
+to_pattern = ""
