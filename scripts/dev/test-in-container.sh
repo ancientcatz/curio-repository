@@ -16,16 +16,19 @@ ARCH="${1:-x86_64}"
 PREFIX=/data/data/com.termux/files/usr
 CONF="$PREFIX/etc/pacman.conf"
 
-# repo-add uses bsdtar to read package archives. Install bsdtar and
-# xz-utils (which provides liblzma).
+# repo-add uses bsdtar to read package archives. bsdtar and xz-utils
+# both ship with the builder image — only install them if missing.
 #
-# NOTE: deliberately NOT a full `pacman -Syu`. The builder image's
-# installed package set drifts out of sync with the live Termux repo
-# (upstream ships newer packages that depend on each other), which
-# makes a full upgrade unresolvable ("cannot resolve openssl>=1:4.1.1").
-# Syncing the DB and installing just these two tools with --needed is
-# enough for repo-add and never trips on unrelated upgrades.
-pacman -Sy --noconfirm --needed bsdtar xz-utils
+# NEVER upgrade them here. The live Termux repo drifts ahead of the
+# image (e.g. a newer openssl with a bumped soname, libcrypto.so.4),
+# so a targeted upgrade installs a bsdtar linked against libraries
+# the image doesn't have:
+#   CANNOT LINK EXECUTABLE "bsdtar": library "libcrypto.so.4" not found
+# A full `pacman -Syu` fails the same way, just earlier:
+#   error: failed to prepare transaction (could not satisfy dependencies)
+if ! command -v bsdtar >/dev/null 2>&1 || ! command -v xz >/dev/null 2>&1; then
+    pacman -Sy --noconfirm --needed bsdtar xz-utils
+fi
 
 # Import the repo public key into the pacman keyring if available.
 # SigLevel is always Optional during testing — packages are unsigned
